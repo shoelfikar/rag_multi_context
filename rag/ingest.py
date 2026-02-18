@@ -5,10 +5,10 @@ Pakai: uv run --env-file .env python -m rag.ingest <topik>
 
 import hashlib
 import os
-import re
 import sqlite3
 import sys
 from array import array
+from collections.abc import Callable
 from functools import cache
 from itertools import groupby
 from pathlib import Path
@@ -19,20 +19,23 @@ import pypdfium2.raw as pdfium_c
 from docling.chunking import HybridChunker
 from docling.datamodel.accelerator_options import AcceleratorOptions
 from docling.datamodel.base_models import ConversionStatus, InputFormat
+from docling.datamodel.progress import ConversionProgressKind
 from docling.datamodel.pipeline_options import OcrMode, PdfPipelineOptions, TesseractCliOcrOptions
 from docling.document_converter import DocumentConverter, PdfFormatOption
 from docling_core.transforms.chunker.tokenizer.huggingface import HuggingFaceTokenizer
 from docling_core.types.doc import DoclingDocument
 
-from rag import search
+from rag import library, search
 
-SUFFIXES = {".pdf", ".docx", ".xlsx", ".pptx", ".md", ".html"}
-TOPIC_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
+# Dipanggil dengan nama tahap, jumlah selesai, dan jumlah seluruhnya.
+Progress = Callable[[str, int, int], None]
 MAX_TOKENS = 512
+# PDF dibaca bertahap: memori terbatas, dan yang terputus lanjut dari tahap terakhir.
+PIECE = 50
 BATCH = 20
 READER = "docling-tesseract"
 # Berubahnya salah satu nilai ini membuat semua file diindeks ulang.
-CONFIG = f"{READER}/{MAX_TOKENS}/{search.MODEL}/{search.DIMENSIONS}"
+CONFIG = f"{READER}/{PIECE}/{MAX_TOKENS}/{search.MODEL}/{search.DIMENSIONS}"
 SCHEMA = pa.schema(
     {
         "id": pa.string(),
@@ -83,28 +86,34 @@ def converter(scan: bool) -> DocumentConverter:
     return DocumentConverter(format_options={InputFormat.PDF: pdf})
 
 
-def read(path: Path, sha: str) -> list[DoclingDocument]:
-    """Isi file. PDF dibaca per rangkaian halaman scan dan bukan scan."""
+def read(path: Path, sha: str, progress: Progress) -> DoclingDocument:
+    """Isi file. PDF dibaca per rangkaian halaman yang sama-sama scan atau bukan scan."""
     if path.suffix.lower() != ".pdf":
-        return [convert(path)]
+        return convert(path)
     with pdfium.PdfDocument(path) as pdf:
         scans = [is_scan(page) for page in pdf]
-    documents = []
-    for scan, run in groupby(range(len(scans)), key=scans.__getitem__):
+    pieces, total = [], len(scans)
+    for (scan, _), run in groupby(range(total), key=lambda index: (scans[index], index // PIECE)):
         pages = [index + 1 for index in run]
-        # OCR lama, jadi hasilnya disimpan supaya kuota habis tidak mengulang dari awal.
-        saved = cache_dir() / f"{sha}-{READER}-{pages[0]}-{pages[-1]}.json"
+        first, last = pages[0], pages[-1]
+        progress("Membaca halaman", first - 1, total)
+        saved = cache_dir() / f"{sha}-{READER}-{first}-{last}.json"
         if not saved.exists():
-            document = convert(path, scan, (pages[0], pages[-1]))
+
+            def page_done(event) -> None:
+                if event.kind == ConversionProgressKind.PAGE_COMPLETED:
+                    progress("Membaca halaman", first - 1 + event.completed_pages, total)
+
+            document = convert(path, scan, page_range=(first, last), progress_callback=page_done)
             partial = saved.with_suffix(".tmp")
             document.save_as_json(partial)
             partial.replace(saved)
-        documents.append(DoclingDocument.load_from_json(saved))
-    return documents
+        pieces.append(DoclingDocument.load_from_json(saved))
+    return pieces[0] if len(pieces) == 1 else DoclingDocument.concatenate(pieces)
 
 
-def convert(path: Path, scan: bool = False, pages: tuple[int, int] | None = None) -> DoclingDocument:
-    result = converter(scan).convert(path, **({"page_range": pages} if pages else {}))
+def convert(path: Path, scan: bool = False, **options) -> DoclingDocument:
+    result = converter(scan).convert(path, **options)
     # Docling tidak melempar error kalau hanya sebagian halaman yang terbaca.
     if result.status != ConversionStatus.SUCCESS:
         raise ValueError(f"hanya terbaca sebagian: {'; '.join(e.error_message for e in result.errors)}")
@@ -123,24 +132,23 @@ def chunker() -> HybridChunker:
     return HybridChunker(tokenizer=tokenizer, always_emit_headings=True)
 
 
-def split(path: Path, sha: str) -> list[dict]:
+def split(path: Path, sha: str, progress: Progress) -> list[dict]:
+    document = read(path, sha, progress)
     chunks = []
-    for document in read(path, sha):
-        for chunk in chunker().chunk(document):
-            items = chunk.meta.doc_items
-            pages = sorted({prov.page_no for item in items for prov in item.prov})
-            span = f"{pages[0]}-{pages[-1]}" if len(pages) > 1 else "".join(map(str, pages))
-            if path.suffix.lower() == ".xlsx":
-                sheets = dict.fromkeys(item.parent.resolve(document).name for item in items)
-                location = f"sheet {', '.join(sheets)}"
-            elif path.suffix.lower() == ".pptx":
-                location = f"slide {span}"
-            elif pages:
-                location = f"hal. {span}"
-            else:
-                location = f"bagian {' > '.join(chunk.meta.headings or ['awal dokumen'])}"
-            text = chunker().contextualize(chunk)
-            chunks.append({"text": text, "pages": pages, "location": location})
+    for chunk in chunker().chunk(document):
+        items = chunk.meta.doc_items
+        pages = sorted({prov.page_no for item in items for prov in item.prov})
+        span = f"{pages[0]}-{pages[-1]}" if len(pages) > 1 else "".join(map(str, pages))
+        if path.suffix.lower() == ".xlsx":
+            sheets = dict.fromkeys(item.parent.resolve(document).name for item in items)
+            location = f"sheet {', '.join(sheets)}"
+        elif path.suffix.lower() == ".pptx":
+            location = f"slide {span}"
+        elif pages:
+            location = f"hal. {span}"
+        else:
+            location = f"bagian {' > '.join(chunk.meta.headings or ['awal dokumen'])}"
+        chunks.append({"text": chunker().contextualize(chunk), "pages": pages, "location": location})
     if not chunks:
         raise ValueError("tidak ada teks yang terbaca")
     return chunks
@@ -149,7 +157,7 @@ def split(path: Path, sha: str) -> list[dict]:
 # --- Menyimpan ---
 
 
-def embed_chunks(title: str, texts: list[str]) -> list[list[float]]:
+def embed_chunks(title: str, texts: list[str], progress: Progress) -> list[list[float]]:
     """Embed bertahap dan simpan tiap tahap, supaya bisa dilanjutkan besok kalau kuota habis."""
     prompts = [f"title: {title} | text: {text}" for text in texts]
     keys = [hashlib.sha256(f"{CONFIG}\0{prompt}".encode()).hexdigest() for prompt in prompts]
@@ -163,6 +171,7 @@ def embed_chunks(title: str, texts: list[str]) -> list[list[float]]:
         missing = list({k: p for k, p in zip(keys, prompts) if k not in known}.items())
         for start in range(0, len(missing), BATCH):
             batch = missing[start : start + BATCH]
+            progress("Membuat embedding", len(known), len(keys))
             vectors = search.embed([prompt for _, prompt in batch])
             for (key, _), vector in zip(batch, vectors, strict=True):
                 known[key] = vector
@@ -177,65 +186,94 @@ def sql(text: str) -> str:
     return "'" + text.replace("'", "''") + "'"
 
 
+def open_table(topic: str):
+    return search.connect().create_table(topic, schema=SCHEMA, exist_ok=True)
+
+
+def stored_versions(table) -> dict[str, tuple[str, str]]:
+    rows = table.search().select(["file", "sha", "config"]).limit(None).to_list()
+    return {row["file"]: (row["sha"], row["config"]) for row in rows}
+
+
+def index_file(table, name: str, path: Path, sha: str, progress: Progress) -> int:
+    """Baca, potong, embed, lalu ganti semua potongan lama file ini."""
+    chunks = split(path, sha, progress)
+    vectors = embed_chunks(path.stem, [chunk["text"] for chunk in chunks], progress)
+    rows = [
+        {"id": f"{name}#{i}", "file": name, "sha": sha, "config": CONFIG, "vector": vector, **chunk}
+        for i, (chunk, vector) in enumerate(zip(chunks, vectors, strict=True))
+    ]
+    # Satu commit: potongan lama file ini diganti utuh, tidak pernah setengah jadi.
+    (
+        table.merge_insert("id")
+        .when_matched_update_all()
+        .when_not_matched_insert_all()
+        .when_not_matched_by_source_delete(f"file = {sql(name)}")
+        .execute(pa.Table.from_pylist(rows, schema=SCHEMA))
+    )
+    return len(rows)
+
+
+def forget(shas: set[str]) -> None:
+    """Isi file yang sudah diganti atau dihapus tidak boleh tertinggal di disk."""
+    for sha in shas:
+        for saved in cache_dir().glob(f"{sha}-*.json"):
+            saved.unlink()
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def reason(error: Exception) -> str:
+    return str(error).splitlines()[0] if str(error) else type(error).__name__
+
+
+def ingest_file(topic: str, name: str, progress: Progress) -> int:
+    """Indeks satu file tanpa menyentuh file lain di topik itu."""
+    path = library.files(topic)[name]
+    table, sha = open_table(topic), digest(path)
+    old = stored_versions(table).get(name)
+    if old == (sha, CONFIG):
+        return table.count_rows(f"file = {sql(name)}")
+    count = index_file(table, name, path, sha, progress)
+    if old:
+        forget({old[0]} - {sha})
+    return count
+
+
 def ingest(topic: str) -> dict:
     """Samakan tabel topik dengan isi foldernya. Mengembalikan nasib tiap file."""
-    root = Path(os.environ.get("DOCUMENTS_DIR") or "documents")
-    topics = sorted(d.name for d in root.iterdir() if d.is_dir()) if root.is_dir() else []
-    if topic not in topics:
-        available = ", ".join(topics) or "-"
-        raise search.UnknownTopic(f"Folder topik {topic!r} tidak ada di {root}. Yang ada: {available}")
-    if not TOPIC_NAME.fullmatch(topic):
-        raise ValueError(f"Nama topik {topic!r} hanya boleh berisi huruf kecil, angka, '-' dan '_'")
-    folder = root / topic
-    found = sorted(p for p in folder.rglob("*") if p.is_file() and not p.name.startswith((".", "~$")))
-    files = {str(p.relative_to(folder)): p for p in found if p.suffix.lower() in SUFFIXES}
+    found = library.files(topic)
+    files = {name: path for name, path in found.items() if path.suffix.lower() in library.SUFFIXES}
     if not files:
-        raise ValueError(f"Tidak ada dokumen yang didukung di {folder}. Indeks tidak diubah.")
+        raise ValueError(f"Tidak ada dokumen yang didukung di topik {topic!r}. Indeks tidak diubah.")
 
-    table = search.connect().create_table(topic, schema=SCHEMA, exist_ok=True)
-    stored = table.search().select(["file", "sha", "config"]).limit(None).to_list()
-    indexed = {row["file"]: (row["sha"], row["config"]) for row in stored}
+    table = open_table(topic)
+    indexed = stored_versions(table)
     report = {
         "indexed": {},
         "unchanged": [],
         "removed": sorted(indexed.keys() - files.keys()),
         "failed": {},
-        "unsupported": [str(p.relative_to(folder)) for p in found if p.suffix.lower() not in SUFFIXES],
+        "unsupported": sorted(found.keys() - files.keys()),
     }
     for name in report["removed"]:
         table.delete(f"file = {sql(name)}")
 
-    shas = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in files.items()}
+    shas = {name: digest(path) for name, path in files.items()}
     for name, path in files.items():
-        sha = shas[name]
-        if indexed.get(name) == (sha, CONFIG):
+        if indexed.get(name) == (shas[name], CONFIG):
             report["unchanged"].append(name)
             continue
         print(f"Memproses {name} ...", flush=True)
         try:
-            chunks = split(path, sha)
+            report["indexed"][name] = index_file(table, name, path, shas[name], lambda *_: None)
+        except search.EmbeddingError:
+            raise
         except Exception as error:  # satu file rusak tidak boleh menghentikan file lain
-            report["failed"][name] = str(error).splitlines()[0] if str(error) else type(error).__name__
-            continue
-        vectors = embed_chunks(path.stem, [chunk["text"] for chunk in chunks])
-        rows = [
-            {"id": f"{name}#{i}", "file": name, "sha": sha, "config": CONFIG, "vector": vector, **chunk}
-            for i, (chunk, vector) in enumerate(zip(chunks, vectors, strict=True))
-        ]
-        # Satu commit: potongan lama file ini diganti utuh, tidak pernah setengah jadi.
-        (
-            table.merge_insert("id")
-            .when_matched_update_all()
-            .when_not_matched_insert_all()
-            .when_not_matched_by_source_delete(f"file = {sql(name)}")
-            .execute(pa.Table.from_pylist(rows, schema=SCHEMA))
-        )
-        report["indexed"][name] = len(rows)
-
-    # Isi file yang sudah diganti atau dihapus tidak boleh tertinggal di disk.
-    for sha in {old for old, _ in indexed.values()} - set(shas.values()):
-        for saved in cache_dir().glob(f"{sha}-*.json"):
-            saved.unlink()
+            report["failed"][name] = reason(error)
+    forget({old for old, _ in indexed.values()} - set(shas.values()))
     return report
 
 

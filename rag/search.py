@@ -20,6 +20,10 @@ class EmbeddingError(RuntimeError):
     pass
 
 
+class QuotaExceeded(EmbeddingError):
+    pass
+
+
 def connect() -> lancedb.DBConnection:
     # Interval nol: proses yang sudah lama terbuka langsung melihat dokumen baru.
     return lancedb.connect(
@@ -29,6 +33,13 @@ def connect() -> lancedb.DBConnection:
 
 def list_topics() -> list[str]:
     return sorted(connect().list_tables())
+
+
+def indexed_files(topic: str) -> set[str]:
+    if topic not in list_topics():
+        return set()
+    rows = connect().open_table(topic).search().select(["file"]).limit(None).to_list()
+    return {row["file"] for row in rows}
 
 
 def embed(texts: list[str]) -> list[list[float]]:
@@ -46,8 +57,9 @@ def embed(texts: list[str]) -> list[list[float]]:
             config=types.EmbedContentConfig(output_dimensionality=DIMENSIONS),
         )
     except errors.APIError as error:
-        reason = "Kuota Gemini habis" if error.code == 429 else "Gemini menolak permintaan"
-        raise EmbeddingError(f"{reason} ({error.code}): {error.message}") from error
+        if error.code == 429:
+            raise QuotaExceeded(f"Kuota Gemini habis: {error.message}") from error
+        raise EmbeddingError(f"Gemini menolak permintaan ({error.code}): {error.message}") from error
     except httpx.HTTPError as error:
         raise EmbeddingError(f"Gemini tidak bisa dihubungi: {error}") from error
     vectors = [embedding.values for embedding in response.embeddings]

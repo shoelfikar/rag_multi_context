@@ -1,0 +1,83 @@
+import pytest
+
+from rag import ingest, library, search, worker
+
+
+def state(topic="t"):
+    return {doc["file"]: (doc["state"], doc["detail"]) for doc in library.documents(topic)}
+
+
+def rows(topic="t"):
+    return search.connect().open_table(topic).search().limit(None).to_list()
+
+
+def upload(write, name, content):
+    write(f"t/{name}", content)
+    library.enqueue("t", name)
+
+
+def test_files_are_processed_in_order_and_a_broken_one_is_skipped(write):
+    upload(write, "a.pdf", "bukan pdf")
+    upload(write, "b.md", "# B\n\nIsi b.")
+    assert state() == {"a.pdf": ("queued", ""), "b.md": ("queued", "")}
+    assert worker.run_next() and state()["a.pdf"][0] == "failed" and state()["a.pdf"][1]
+    assert worker.run_next() and state()["b.md"] == ("done", "1 potongan")
+    assert not worker.run_next()
+
+
+def test_interrupted_file_is_redone_without_duplicates(write, monkeypatch):
+    upload(write, "a.md", "# A\n\nIsi a.\n\n# B\n\nIsi b.")
+    real = ingest.index_file
+
+    def killed_after_saving(*args):
+        real(*args)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(ingest, "index_file", killed_after_saving)
+    with pytest.raises(KeyboardInterrupt):
+        worker.run_next()
+    assert state()["a.md"][0] == "running"
+
+    monkeypatch.setattr(ingest, "index_file", real)
+    library.recover()
+    assert worker.run_next() and state()["a.md"][0] == "done"
+    assert len(rows()) == 2
+
+
+def test_file_that_keeps_killing_the_worker_is_given_up(write):
+    upload(write, "a.md", "# A\n\nIsi a.")
+    for _ in range(library.MAX_ATTEMPTS):
+        assert library.claim()
+        library.recover()
+    assert state()["a.md"][0] == "failed" and library.claim() is None
+
+
+def test_quota_keeps_the_file_queued(write, monkeypatch):
+    upload(write, "a.md", "# A\n\nIsi a.")
+    working = search.embed
+
+    def exhausted(texts):
+        raise search.QuotaExceeded("habis")
+
+    monkeypatch.setattr(search, "embed", exhausted)
+    with pytest.raises(search.QuotaExceeded):
+        worker.run_next()
+    assert state()["a.md"] == ("queued", "Kuota Gemini habis, menunggu dicoba lagi")
+    monkeypatch.setattr(search, "embed", working)
+    assert worker.run_next() and state()["a.md"][0] == "done"
+
+
+def test_uploading_one_file_leaves_the_others_alone(write):
+    write("t/lama.md", "# Lama\n\nTetap ada.")
+    ingest.ingest("t")
+    upload(write, "baru.md", "# Baru\n\nIsi baru.")
+    worker.run_next()
+    assert {row["file"] for row in rows()} == {"lama.md", "baru.md"}
+    assert state()["lama.md"][0] == "done"
+
+
+def test_topic_names():
+    for bad in ("", "Pajak", "../lain", "a/b", ".x", "a b", "x" * 41):
+        with pytest.raises(ValueError):
+            library.check_name(bad)
+    library.check_name("pajak-2024_a")
