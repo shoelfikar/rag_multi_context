@@ -1,0 +1,11 @@
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+# indeks LanceDB dan dokumen asli
+/data
+/documents
+# catatan kerja lokal
+/CLAUDE.md
+/docs/PLAN.md
+/docs/PRD.md
