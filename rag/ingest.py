@@ -17,6 +17,7 @@ import pyarrow as pa
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 from docling.chunking import HybridChunker
+from docling.datamodel.accelerator_options import AcceleratorOptions
 from docling.datamodel.base_models import ConversionStatus, InputFormat
 from docling.datamodel.pipeline_options import OcrMode, PdfPipelineOptions, TesseractCliOcrOptions
 from docling.document_converter import DocumentConverter, PdfFormatOption
@@ -76,7 +77,9 @@ def is_scan(page: pdfium.PdfPage) -> bool:
 @cache
 def converter(scan: bool) -> DocumentConverter:
     ocr = TesseractCliOcrOptions(lang=["ind", "eng"], **({"mode": OcrMode.FULL_PAGE} if scan else {}))
-    pdf = PdfFormatOption(pipeline_options=PdfPipelineOptions(ocr_options=ocr))
+    # GPU Mac gagal di macOS 14, dan homelab tidak punya GPU.
+    options = PdfPipelineOptions(ocr_options=ocr, accelerator_options=AcceleratorOptions(device="cpu"))
+    pdf = PdfFormatOption(pipeline_options=options)
     return DocumentConverter(format_options={InputFormat.PDF: pdf})
 
 
