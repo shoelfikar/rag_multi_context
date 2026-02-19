@@ -160,7 +160,9 @@ def split(path: Path, sha: str, progress: Progress) -> list[dict]:
 def embed_chunks(title: str, texts: list[str], progress: Progress) -> list[list[float]]:
     """Embed bertahap dan simpan tiap tahap, supaya bisa dilanjutkan besok kalau kuota habis."""
     prompts = [f"title: {title} | text: {text}" for text in texts]
-    keys = [hashlib.sha256(f"{CONFIG}\0{prompt}".encode()).hexdigest() for prompt in prompts]
+    # Tanpa CONFIG: teks yang sama tidak perlu memakai kuota lagi saat cara bacanya berubah.
+    model = f"{search.MODEL}/{search.DIMENSIONS}"
+    keys = [hashlib.sha256(f"{model}\0{prompt}".encode()).hexdigest() for prompt in prompts]
     database = sqlite3.connect(cache_dir() / "embeddings.sqlite")
     try:
         database.execute("create table if not exists embedding (key text primary key, vector blob)")

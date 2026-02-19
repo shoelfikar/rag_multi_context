@@ -144,3 +144,11 @@ def test_resumes_after_quota_runs_out(write, monkeypatch):
     monkeypatch.setattr(search, "embed", lambda texts: later.extend(texts) or real(texts))
     assert ingest.ingest("t")["indexed"] == {"a.md": 5}
     assert len(later) == 1 and len(rows("t")) == 5
+
+
+def test_changed_reader_does_not_spend_quota_on_the_same_text(write, monkeypatch):
+    write("t/a.md", "# A\n\nIsi a.")
+    ingest.ingest("t")
+    monkeypatch.setattr(ingest, "CONFIG", "baru")
+    monkeypatch.setattr(search, "embed", lambda texts: pytest.fail("embedding lama tidak dipakai"))
+    assert ingest.ingest("t")["indexed"] == {"a.md": 1}
