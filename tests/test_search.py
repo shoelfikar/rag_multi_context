@@ -1,3 +1,4 @@
+import socket
 from types import SimpleNamespace
 
 import pytest
@@ -69,3 +70,16 @@ def test_embed_refuses_a_merged_embedding(monkeypatch):
     fake_client(monkeypatch, lambda contents: [[1.0]])
     with pytest.raises(search.GeminiError, match="1 embedding untuk 2 teks"):
         search.embed(["a", "b"])
+
+
+def test_silent_gemini_is_given_up(monkeypatch):
+    """Server yang menerima sambungan tetapi tidak pernah menjawab."""
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        monkeypatch.setenv("GEMINI_API_KEY", "palsu")
+        monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", f"http://127.0.0.1:{server.getsockname()[1]}")
+        real = search.types.HttpOptions
+        monkeypatch.setattr(
+            search.types, "HttpOptions", lambda **options: real(**options | {"timeout": options["timeout"] // 200})
+        )
+        with pytest.raises(search.GeminiError, match="tidak bisa dihubungi"):
+            search.embed(["a"], attempts=1)

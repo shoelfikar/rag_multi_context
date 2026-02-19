@@ -4,7 +4,7 @@ import os
 from contextlib import contextmanager
 from datetime import timedelta
 
-import httpx
+import httpx2
 import lancedb
 from google import genai
 from google.genai import errors, types
@@ -50,12 +50,13 @@ def gemini(attempts: int):
         raise GeminiError("GEMINI_API_KEY kosong. Jalankan dengan `uv run --env-file .env`.")
     retry = types.HttpRetryOptions(attempts=attempts, initial_delay=5, max_delay=60)
     try:
-        yield genai.Client(http_options=types.HttpOptions(retry_options=retry))
+        # Tanpa batas waktu (milidetik), satu permintaan pernah menggantung 20 menit.
+        yield genai.Client(http_options=types.HttpOptions(retry_options=retry, timeout=60_000))
     except errors.APIError as error:
         if error.code == 429:
             raise QuotaExceeded(f"Kuota Gemini habis: {error.message}") from error
         raise GeminiError(f"Gemini menolak permintaan ({error.code}): {error.message}") from error
-    except httpx.HTTPError as error:
+    except httpx2.HTTPError as error:
         raise GeminiError(f"Gemini tidak bisa dihubungi: {error}") from error
 
 
