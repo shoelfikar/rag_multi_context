@@ -1,0 +1,36 @@
+# Web di homelab. Port hanya diikat ke alamat jaringan rumah.
+x-app: &app
+  image: rag-multi-context
+  init: true
+  restart: unless-stopped
+  env_file: .env
+  # Dua core untuk keduanya: tiga core membuat Raspberry Pi kekurangan daya.
+  cpuset: "2,3"
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  tmpfs: [/tmp]
+
+services:
+  web:
+    <<: *app
+    build: .
+    command: python -m rag.web
+    mem_limit: 512m
+    environment:
+      WEB_HOST: 0.0.0.0
+      WEB_CERT: /app/certs/server.pem
+      WEB_KEY: /app/certs/server-key.pem
+    ports: ["192.168.1.100:8443:8443"]
+    volumes:
+      - ./data:/app/data
+      - ./documents:/app/documents
+      - ./certs:/app/certs:ro
+
+  worker:
+    <<: *app
+    command: python -m rag.worker
+    mem_limit: 2560m
+    volumes:
+      - ./data:/app/data
+      - ./documents:/app/documents

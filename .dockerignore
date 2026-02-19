@@ -1,0 +1,6 @@
+*
+!pyproject.toml
+!uv.lock
+!rag
+!web/dist
+**/__pycache__

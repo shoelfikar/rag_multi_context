@@ -8,11 +8,27 @@ dependencies = [
     "lancedb>=0.42.1",
     "mcp>=2.4.1",
     "pypdf>=7.4.2",
+    "python-multipart",
+    "sse-starlette",
+    "starlette>=1.0.1",
+    "torch",
+    "torchvision",
+    "uvicorn",
 ]
 
 [tool.uv]
 # opencv 5.1 tidak punya wheel untuk macOS 14; tanpa batas ini uv meng-compile dari sumber
 constraint-dependencies = ["opencv-python-headless<5.1"]
+
+# Di Linux, torch bawaan membawa pustaka NVIDIA beberapa GB yang tidak terpakai di Raspberry Pi
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
 [dependency-groups]
 dev = [
