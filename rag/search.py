@@ -1,6 +1,7 @@
 """Pencarian di satu topik. Tidak memakai Docling, supaya image server tetap ringan."""
 
 import os
+from contextlib import contextmanager
 from datetime import timedelta
 
 import httpx
@@ -16,11 +17,11 @@ class UnknownTopic(ValueError):
     pass
 
 
-class EmbeddingError(RuntimeError):
+class GeminiError(RuntimeError):
     pass
 
 
-class QuotaExceeded(EmbeddingError):
+class QuotaExceeded(GeminiError):
     pass
 
 
@@ -42,29 +43,37 @@ def indexed_files(topic: str) -> set[str]:
     return {row["file"] for row in rows}
 
 
-def embed(texts: list[str]) -> list[list[float]]:
-    """Satu embedding per teks. Teks harus sudah memakai awalan tugasnya."""
+@contextmanager
+def gemini(attempts: int):
+    """Klien Gemini, dengan error yang bisa dibaca pengguna."""
     if not os.environ.get("GEMINI_API_KEY"):
-        raise EmbeddingError("GEMINI_API_KEY kosong. Jalankan dengan `uv run --env-file .env`.")
-    # 429 dicoba lagi sampai melewati batas per menit; batas per hari tetap gagal.
-    retry = types.HttpRetryOptions(attempts=6, initial_delay=5, max_delay=60)
-    client = genai.Client(http_options=types.HttpOptions(retry_options=retry))
+        raise GeminiError("GEMINI_API_KEY kosong. Jalankan dengan `uv run --env-file .env`.")
+    retry = types.HttpRetryOptions(attempts=attempts, initial_delay=5, max_delay=60)
     try:
+        yield genai.Client(http_options=types.HttpOptions(retry_options=retry))
+    except errors.APIError as error:
+        if error.code == 429:
+            raise QuotaExceeded(f"Kuota Gemini habis: {error.message}") from error
+        raise GeminiError(f"Gemini menolak permintaan ({error.code}): {error.message}") from error
+    except httpx.HTTPError as error:
+        raise GeminiError(f"Gemini tidak bisa dihubungi: {error}") from error
+
+
+def embed(texts: list[str], attempts: int = 6) -> list[list[float]]:
+    """Satu embedding per teks. Teks harus sudah memakai awalan tugasnya.
+
+    Enam percobaan cukup untuk melewati batas per menit; batas per hari tetap gagal.
+    """
+    with gemini(attempts) as client:
         response = client.models.embed_content(
             model=MODEL,
             # List string digabung diam-diam menjadi satu embedding, jadi pakai Content.
             contents=[types.Content(parts=[types.Part(text=text)]) for text in texts],
             config=types.EmbedContentConfig(output_dimensionality=DIMENSIONS),
         )
-    except errors.APIError as error:
-        if error.code == 429:
-            raise QuotaExceeded(f"Kuota Gemini habis: {error.message}") from error
-        raise EmbeddingError(f"Gemini menolak permintaan ({error.code}): {error.message}") from error
-    except httpx.HTTPError as error:
-        raise EmbeddingError(f"Gemini tidak bisa dihubungi: {error}") from error
     vectors = [embedding.values for embedding in response.embeddings]
     if len(vectors) != len(texts):
-        raise EmbeddingError(f"Gemini mengembalikan {len(vectors)} embedding untuk {len(texts)} teks")
+        raise GeminiError(f"Gemini mengembalikan {len(vectors)} embedding untuk {len(texts)} teks")
     return vectors
 
 
@@ -75,7 +84,7 @@ def search(topic: str, query: str, limit: int = 5) -> list[dict]:
         raise UnknownTopic(f"Topik {topic!r} tidak ada. Topik yang tersedia: {', '.join(topics) or '-'}")
     if not query.strip():
         raise ValueError("Pertanyaan kosong")
-    [vector] = embed([f"task: search result | query: {query}"])
+    [vector] = embed([f"task: search result | query: {query}"], attempts=2)
     rows = connect().open_table(topic).search(vector).distance_type("cosine").limit(limit).to_list()
     return [
         {key: row[key] for key in ("text", "file", "location", "pages")} | {"distance": row["_distance"]}

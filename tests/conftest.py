@@ -7,7 +7,7 @@ import pytest
 from rag import search
 
 
-def fake_embed(texts):
+def fake_embed(texts, attempts=1):
     """Vektor dari kata-katanya: teks yang berbagi kata berada berdekatan."""
     vectors = []
     for text in texts:

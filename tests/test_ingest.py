@@ -131,12 +131,12 @@ def test_resumes_after_quota_runs_out(write, monkeypatch):
 
     def limited(texts):
         if len(sent) >= 4:
-            raise search.EmbeddingError("Kuota Gemini habis (429)")
+            raise search.GeminiError("Kuota Gemini habis (429)")
         sent.extend(texts)
         return real(texts)
 
     monkeypatch.setattr(search, "embed", limited)
-    with pytest.raises(search.EmbeddingError):
+    with pytest.raises(search.GeminiError):
         ingest.ingest("t")
     assert rows("t") == []
 

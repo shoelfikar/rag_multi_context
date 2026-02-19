@@ -67,5 +67,5 @@ def test_embed_sends_each_text_as_its_own_content(monkeypatch):
 
 def test_embed_refuses_a_merged_embedding(monkeypatch):
     fake_client(monkeypatch, lambda contents: [[1.0]])
-    with pytest.raises(search.EmbeddingError, match="1 embedding untuk 2 teks"):
+    with pytest.raises(search.GeminiError, match="1 embedding untuk 2 teks"):
         search.embed(["a", "b"])
