@@ -1,0 +1,49 @@
+"""Server untuk Playwright: web, worker, dan Docling asli, dengan Gemini palsu.
+
+Pakai: python web/e2e/server.py <folder kosong> (dijalankan oleh playwright.config.ts)
+"""
+
+import os
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+ROOT = Path(__file__).parents[2]
+sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+
+from conftest import fake_embed  # noqa: E402
+from rag import chat, search, web, worker  # noqa: E402
+
+folder = Path(sys.argv[1])
+cert, key = folder / "cert.pem", folder / "key.pem"
+subprocess.run(
+    ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost",
+     "-keyout", key, "-out", cert],
+    check=True, capture_output=True,
+)  # fmt: skip
+
+
+def fake_generate(system, messages):
+    if system == chat.GROUNDED:
+        found = "permata zamrud" in messages[-1][1].split("Pertanyaan:")[0]
+        yield from ["Kuncinya disimpan ", "di **laci hijau** [", "1]."] if found else [chat.NOT_FOUND]
+    elif system == chat.GENERAL:
+        yield "Kunci biasanya disimpan di dekat pintu.<img src=x onerror=document.title='xss'>"
+    else:
+        yield messages[-1][1]
+
+
+search.embed, chat.generate, chat.MAX_DISTANCE = fake_embed, fake_generate, 2
+os.environ |= {
+    "DATA_DIR": str(folder / "data"),
+    "DOCUMENTS_DIR": str(folder / "documents"),
+    "WEB_PASSWORD_HASH": web.hash_password(os.environ["E2E_PASSWORD"]),
+    "WEB_ORIGIN": os.environ["E2E_URL"],
+    "WEB_PORT": os.environ["E2E_URL"].rsplit(":", 1)[1],
+    "WEB_CERT": str(cert),
+    "WEB_KEY": str(key),
+}
+sys.argv = sys.argv[:1]
+threading.Thread(target=worker.main, daemon=True).start()
+web.main()
