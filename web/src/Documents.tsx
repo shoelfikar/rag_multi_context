@@ -35,7 +35,10 @@ export function Documents({ topic, hidden, refresh }: { topic: Topic; hidden: bo
     <div className="documents" hidden={hidden}>
       <div className="paper upload">
         <label htmlFor={`file-${topic.name}`}>Tambah dokumen ke {topic.name}</label>
-        <p className="hint">PDF, Word, Excel, PowerPoint, Markdown, atau HTML. Maksimal 100 MB per file.</p>
+        <p className="hint">
+          PDF, Word, Excel, PowerPoint, Markdown, atau HTML. Maksimal 100 MB per file. PDF diproses sekitar 1 menit per
+          halaman, dan halaman ini boleh ditutup sambil menunggu.
+        </p>
         <input
           ref={input}
           id={`file-${topic.name}`}

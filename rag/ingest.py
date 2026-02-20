@@ -20,7 +20,12 @@ from docling.chunking import HybridChunker
 from docling.datamodel.accelerator_options import AcceleratorOptions
 from docling.datamodel.base_models import ConversionStatus, InputFormat
 from docling.datamodel.progress import ConversionProgressKind
-from docling.datamodel.pipeline_options import OcrMode, PdfPipelineOptions, TesseractCliOcrOptions
+from docling.datamodel.pipeline_options import (
+    OcrMode,
+    PdfPipelineOptions,
+    TableFormerMode,
+    TesseractCliOcrOptions,
+)
 from docling.document_converter import DocumentConverter, PdfFormatOption
 from docling_core.transforms.chunker.tokenizer.huggingface import HuggingFaceTokenizer
 from docling_core.types.doc import DoclingDocument
@@ -33,7 +38,7 @@ MAX_TOKENS = 512
 # PDF dibaca bertahap: memori terbatas, dan yang terputus lanjut dari tahap terakhir.
 PIECE = 50
 BATCH = 20
-READER = "docling-tesseract"
+READER = "docling-tesseract-fast"
 # Berubahnya salah satu nilai ini membuat semua file diindeks ulang.
 CONFIG = f"{READER}/{PIECE}/{MAX_TOKENS}/{search.MODEL}/{search.DIMENSIONS}"
 SCHEMA = pa.schema(
@@ -82,6 +87,8 @@ def converter(scan: bool) -> DocumentConverter:
     ocr = TesseractCliOcrOptions(lang=["ind", "eng"], **({"mode": OcrMode.FULL_PAGE} if scan else {}))
     # GPU Mac gagal di macOS 14, dan homelab tidak punya GPU.
     options = PdfPipelineOptions(ocr_options=ocr, accelerator_options=AcceleratorOptions(device="cpu"))
+    # Mode ACCURATE memakan 6 menit untuk satu halaman daftar isi di Raspberry Pi.
+    options.table_structure_options.mode = TableFormerMode.FAST
     pdf = PdfFormatOption(pipeline_options=options)
     return DocumentConverter(format_options={InputFormat.PDF: pdf})
 
