@@ -53,17 +53,31 @@ async function signIn(page: Page) {
   await page.goto("/");
   await page.getByLabel("Password").fill(process.env.E2E_PASSWORD!);
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("navigation", { name: "Topik" })).toBeVisible();
+  // Di ponsel daftar topik ada di balik tombol.
+  const topics = page.getByRole("navigation", { name: "Topik" });
+  await expect(topics.or(page.getByRole("button", { name: "Buka daftar topik" }))).toBeVisible();
 }
 
 async function createTopic(page: Page, name: string) {
-  const field = page.getByRole("textbox", { name: "Nama topik" });
-  if (!(await field.isVisible())) await page.getByText("Topik baru", { exact: true }).press("Enter");
+  const menu = page.getByRole("button", { name: "Buka daftar topik" });
+  if (await menu.isVisible()) {
+    await tabTo(page, "Buka daftar topik");
+    await page.keyboard.press("Enter");
+  }
+  await tabTo(page, "Topik baru");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Topik baru" })).toBeVisible();
   await tabTo(page, "Nama topik", "textbox");
   await page.keyboard.type(name);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name, level: 2 })).toBeVisible();
 }
+
+const documentRow = (page: Page, topic: string, file: string) =>
+  page
+    .getByRole("list", { name: `Dokumen ${topic}` })
+    .getByRole("listitem")
+    .filter({ hasText: file });
 
 async function uploadFile(page: Page, topic: string, name: string, mimeType: string, buffer: Buffer) {
   const area = page.getByRole("region", { name: `Topik ${topic}` });
@@ -94,7 +108,7 @@ test("dari topik baru sampai jawaban bersumber, tanpa mouse", async ({ page }, i
   await createTopic(page, filled);
   await accessible(page);
   await uploadFile(page, filled, "kunci.pdf", "application/pdf", pdf());
-  const row = page.getByRole("listitem").filter({ hasText: "kunci.pdf" });
+  const row = documentRow(page, filled, "kunci.pdf");
   await expect(row).toContainText("Siap ditanya", { timeout: 10 * 60_000 });
   await accessible(page);
 
@@ -110,17 +124,21 @@ test("dari topik baru sampai jawaban bersumber, tanpa mouse", async ({ page }, i
   await expect(answer).not.toContainText("Bukan dari dokumen");
   await tabTo(page, "Buka sumber 1");
   await page.keyboard.press("Enter");
-  await expect(answer.locator("summary").first()).toBeFocused();
-  await expect(answer.locator("summary").first()).toContainText("kunci.pdf, hal. ");
-  await expect(answer.locator("summary").first()).toContainText("2");
-  await expect(answer.locator("blockquote").first()).toContainText(SECRET);
+  const source = page.getByRole("complementary", { name: "Isi sumber" });
+  await expect(source.locator("blockquote")).toBeFocused();
+  await expect(source).toContainText("kunci.pdf");
+  await expect(source).toContainText(/hal\. .*2/);
+  await expect(source.locator("blockquote")).toContainText(SECRET);
   await accessible(page);
   await page.screenshot({ path: info.outputPath("jawaban.png") });
+  await page.keyboard.press("Escape");
+  await expect(source).toBeHidden();
+  await expect(answer.getByRole("button", { name: "Buka sumber 1" }).first()).toBeFocused();
 
   // Topik lain tidak pernah melihat kalimat itu.
   await createTopic(page, other);
   await uploadFile(page, other, "lain.md", "text/markdown", Buffer.from("# Kebun\n\nMawar disiram setiap pagi."));
-  await expect(page.getByRole("listitem").filter({ hasText: "lain.md" })).toContainText("Siap ditanya", {
+  await expect(documentRow(page, other, "lain.md")).toContainText("Siap ditanya", {
     timeout: 5 * 60_000,
   });
   const area = page.getByRole("region", { name: `Topik ${other}` });
@@ -146,7 +164,9 @@ test("file rusak menampilkan alasannya", async ({ page }, info) => {
     "Isi file tidak sesuai dengan jenisnya",
   );
   await uploadFile(page, topic, "rusak.pdf", "application/pdf", Buffer.from("%PDF-1.4 terpotong"));
-  await expect(page.getByRole("listitem").filter({ hasText: "rusak.pdf" })).toContainText("Gagal:", { timeout: 60_000 });
+  await expect(documentRow(page, topic, "rusak.pdf")).toContainText("Gagal:", {
+    timeout: 60_000,
+  });
 });
 
 test("semua data ditolak tanpa login", async ({ request }) => {

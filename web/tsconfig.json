@@ -10,7 +10,9 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "skipLibCheck": true,
+    "resolveJsonModule": true,
     "noEmit": true
   },
-  "include": ["src"]
+  "include": ["src", "e2e/states.ts", "e2e/gallery"],
+  "exclude": ["e2e/gallery/vite.config.ts"]
 }

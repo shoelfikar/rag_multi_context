@@ -1,0 +1,37 @@
+/* Bilah kendali prototipe, sengaja berbeda dari tampilan web. */
+body {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+#root {
+  flex: 1;
+  min-height: 0;
+}
+#controls form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  align-items: center;
+  padding: 7px 12px;
+  background: #fff;
+  color: #111;
+  font:
+    13px/1.4 system-ui,
+    sans-serif;
+}
+#controls label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+#controls select {
+  max-width: 46vw;
+  height: 30px;
+  padding: 0 6px;
+  border: 1px solid #888;
+  border-radius: 5px;
+  background: #fff;
+  color: #111;
+  color-scheme: light;
+}

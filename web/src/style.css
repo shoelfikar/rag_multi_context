@@ -1,217 +1,129 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@source ".";
+
+@custom-variant dark (&:is(html *));
+@custom-variant data-open (&:where([data-open]:not([data-open="false"])));
+@custom-variant data-closed (&:where([data-closed]:not([data-closed="false"])));
+
+@theme inline {
+  --font-sans: "Hanken Grotesk Variable", sans-serif;
+  --color-background: var(--background);
+  --color-sidebar: var(--sidebar);
+  --color-raised: var(--raised);
+  --color-foreground: var(--foreground);
+  --color-popover: var(--raised);
+  --color-popover-foreground: var(--foreground);
+  --color-primary: var(--accent-ink);
+  --color-primary-foreground: var(--on-accent);
+  --color-secondary: var(--raised);
+  --color-secondary-foreground: var(--foreground);
+  --color-muted: var(--hover);
+  --color-muted-foreground: var(--quiet);
+  --color-destructive: var(--danger);
+  --color-border: var(--line);
+  --color-input: var(--line);
+  --color-ring: var(--accent-ink);
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
+}
+
+/* Abu-abu hangat, dengan kuning stabilo untuk kutipan dan tindakan utama. */
 :root {
-  --desk: #e3e7ec;
-  --ink: #1c2440;
-  --soft: #4b5370;
-  --stamp: #463a9e;
-  --paper: #ffffff;
-  --error: #a01f2d;
-  --edge: rgb(28 36 64 / 0.22);
-  font-family: "Instrument Sans Variable", system-ui, sans-serif;
-  line-height: 1.5;
-  color: var(--ink);
-  background: var(--desk);
-  color-scheme: light;
+  color-scheme: dark;
+  --background: #212120;
+  --sidebar: #191918;
+  --raised: #2d2d2b;
+  --hover: #363633;
+  --line: #41413d;
+  --foreground: #edece7;
+  --quiet: #aeaca4;
+  --accent-ink: #f3d654;
+  --on-accent: #26220c;
+  --danger: #ff9d8f;
 }
 
-/* Warna map karton. Topik aktif mewarnai seluruh area kerja. */
-[data-folder="0"] { --folder: #b9d3ec; }
-[data-folder="1"] { --folder: #f3d98b; }
-[data-folder="2"] { --folder: #bcdcb4; }
-[data-folder="3"] { --folder: #f1c0c9; }
-[data-folder="4"] { --folder: #f2c39a; }
-[data-folder="5"] { --folder: #d0c5ea; }
-
-*, ::before, ::after { box-sizing: border-box; }
-[hidden] { display: none !important; }
-body { margin: 0; }
-h1, h2, h3, h4, p, ul { margin: 0; }
-h1, h2, h3, h4 { line-height: 1.25; text-wrap: balance; }
-
-button, input, textarea { font: inherit; color: inherit; }
-button {
-  min-height: 2.75rem;
-  padding: 0.5rem 1rem;
-  border: 1px solid var(--edge);
-  border-radius: 6px;
-  background: var(--paper);
-  cursor: pointer;
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html,
+  body,
+  #root {
+    @apply h-full;
+  }
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+  }
+  button:not(:disabled),
+  label:has(input[type="file"]:not(:disabled)) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
+  }
+  [hidden] {
+    display: none !important;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
 }
-button:hover:not(:disabled) { border-color: var(--ink); }
-button:disabled { cursor: not-allowed; opacity: 0.55; }
-.primary, .login button {
-  border-color: var(--stamp);
-  background: var(--stamp);
-  color: #fff;
-  font-weight: 600;
-}
-input:not([type="file"]), textarea {
-  width: 100%;
-  min-width: 0;
-  min-height: 2.75rem;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid #6b7390;
-  border-radius: 6px;
-  background: var(--paper);
-}
-textarea { resize: vertical; }
-::placeholder { color: #666e8a; opacity: 1; }
-:focus-visible { outline: 3px solid var(--stamp); outline-offset: 2px; }
 
-.row { display: flex; gap: 0.5rem; align-items: flex-end; }
-.paper { background: var(--paper); border-radius: 3px; padding: 1.25rem; }
-.error { color: var(--error); overflow-wrap: anywhere; }
-.error:empty { display: none; }
-.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* Isi jawaban dari Markdown, yang elemennya tidak bisa diberi kelas satu per satu. */
+@layer components {
+  .prose-answer {
+    @apply text-[1.0625rem] leading-7 wrap-anywhere;
 
-.notice { display: grid; gap: 0.75rem; justify-items: start; max-width: 34rem; padding: 3rem 1.5rem; }
-.login { display: grid; place-items: center; min-height: 100dvh; padding: 1rem; }
-.login form {
-  position: relative;
-  display: grid;
-  gap: 0.75rem;
-  width: min(24rem, 100%);
-  padding: 2rem 1.5rem 1.5rem;
-  border-radius: 0 8px 8px 8px;
-  background: #b9d3ec;
+    > * + * {
+      @apply mt-3;
+    }
+    p {
+      @apply whitespace-pre-line;
+    }
+    ol {
+      @apply list-decimal space-y-1.5 pl-6;
+    }
+    ul {
+      @apply list-disc space-y-1.5 pl-6;
+    }
+    li::marker {
+      @apply text-muted-foreground;
+    }
+    strong {
+      @apply font-semibold;
+    }
+    pre {
+      @apply overflow-x-auto rounded-lg bg-sidebar p-3 text-sm;
+    }
+  }
 }
-.login form::before {
-  content: "";
-  position: absolute;
-  inset: -1.25rem auto 100% 0;
-  width: 9rem;
-  border-radius: 8px 8px 0 0;
-  background: inherit;
-}
-.login h1 { margin-bottom: 0.5rem; font-size: 1.75rem; }
 
-.desk { display: grid; grid-template-columns: 16rem minmax(0, 1fr); height: 100dvh; padding: 1rem 1rem 1rem 0; }
-.rack { display: flex; flex-direction: column; gap: 1.25rem; min-height: 0; padding: 0.75rem 0 0 1rem; }
-.rack h1 { font-size: 1.25rem; }
-.rack nav { display: grid; gap: 0.375rem; align-content: start; overflow-y: auto; padding: 4px 0 4px 4px; }
-.tab {
-  margin-right: 0.75rem;
-  border: 0;
-  border-radius: 8px 0 0 8px;
-  background: var(--folder);
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-.tab[aria-current] { margin-right: 0; font-weight: 700; }
-.new-topic { padding-right: 0.75rem; font-size: 0.9375rem; }
-.new-topic summary { min-height: 2.25rem; padding: 0.375rem 0; cursor: pointer; font-weight: 600; }
-.new-topic .row { align-items: stretch; padding: 0.25rem 0 0.5rem; }
-
-.desk > main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.offline { padding: 0.5rem 1rem; color: var(--error); }
-.folder {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  border-radius: 8px;
-  background: var(--folder);
-}
-.folder-head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  align-items: center;
-  justify-content: space-between;
-  padding: 1rem 1.5rem;
-}
-.folder-head h2 { font-size: 1.75rem; font-weight: 700; overflow-wrap: anywhere; }
-.views { display: flex; gap: 0.25rem; }
-.views button { border-color: transparent; background: transparent; }
-.views button[aria-pressed="true"] { background: var(--paper); font-weight: 600; }
-
-.chat, .documents { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.turns, .documents { overflow-y: auto; padding: 0.5rem 1.5rem 1.5rem; }
-.turns { flex: 1; }
-.turns > *, .documents > *, .ask > * { width: 100%; max-width: 46rem; margin-inline: auto; }
-.empty { display: grid; gap: 1rem; justify-items: start; padding: 1.5rem 0; font-size: 1.125rem; }
-.turn { padding-bottom: 2rem; }
-.turn h3 { margin-bottom: 0.75rem; font-size: 1.125rem; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
-.answer { display: grid; gap: 0.75rem; overflow-wrap: anywhere; }
-.answer :is(ul, ol) { margin: 0; padding-left: 1.5rem; }
-.answer pre { overflow-x: auto; margin: 0; }
-
-/* Kertas berarti dari dokumen. Tanpa kertas berarti bukan. */
-.outside { padding: 1.25rem; border: 2px dashed var(--ink); border-radius: 3px; }
-.outside-label { padding-bottom: 0.75rem; border-bottom: 1px solid var(--edge); }
-
-.cite {
-  min-width: 1.5rem;
-  min-height: 1.5rem;
-  margin: 0 0.125rem;
-  padding: 0 0.375rem;
-  border: 1px solid var(--stamp);
-  border-radius: 4px;
-  color: var(--stamp);
-  font-size: 0.8125rem;
-  font-weight: 700;
-  line-height: 1.3;
-}
-.sources { display: grid; gap: 0.25rem; padding-top: 0.75rem; border-top: 1px solid var(--edge); }
-.sources h4 { font-size: 0.9375rem; }
-.sources summary { padding: 0.5rem 0; cursor: pointer; font-size: 0.9375rem; }
-.sources .number { margin-right: 0.25rem; color: var(--stamp); font-weight: 700; }
-.sources blockquote {
-  max-height: 20rem;
-  overflow-y: auto;
-  margin: 0 0 0.5rem;
-  padding: 0.25rem 0 0.25rem 1rem;
-  border-left: 3px solid var(--stamp);
-  font-family: "Source Serif 4 Variable", Georgia, serif;
-  line-height: 1.6;
-  white-space: pre-wrap;
-}
-.searching { color: var(--soft); }
-
-.ask { display: grid; gap: 0.5rem; padding: 1rem 1.5rem; border-top: 1px solid var(--edge); }
-.ask label { font-size: 0.9375rem; font-weight: 600; }
-.ask .quiet { justify-self: start; width: auto; min-height: 1.75rem; margin-inline: 0; padding: 0; border: 0; background: none; text-decoration: underline; }
-@media (min-width: 60rem) { .ask .quiet { margin-inline: max(0px, calc((100% - 46rem) / 2)); } }
-
-.upload { display: grid; gap: 0.75rem; }
-.upload label { font-size: 1.125rem; font-weight: 600; }
-.upload input { max-width: 100%; min-height: 2.75rem; }
-.upload ::file-selector-button {
-  min-height: 2.5rem;
-  margin-right: 0.75rem;
-  padding: 0 1rem;
-  border: 1px solid var(--edge);
-  border-radius: 6px;
-  background: var(--desk);
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.hint { color: var(--soft); font-size: 0.9375rem; }
-.warning { padding: 0.75rem 1rem; border-radius: 3px; background: #fbe9c6; }
-.files { display: grid; margin-top: 1rem; padding: 0; list-style: none; }
-.files li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 0.25rem 1.5rem;
-  padding: 0.875rem 1.25rem;
-  background: var(--paper);
-}
-.files li + li { border-top: 1px solid var(--edge); }
-.files .file-name { font-weight: 600; overflow-wrap: anywhere; }
-.running { display: grid; gap: 0.375rem; }
-progress { width: 100%; height: 0.5rem; accent-color: var(--stamp); }
-
-@media (max-width: 48rem) {
-  .desk { display: flex; flex-direction: column; padding: 0; }
-  .rack { gap: 0.75rem; padding: 0.75rem 0 0; }
-  .rack h1, .new-topic { padding-inline: 1rem; }
-  .rack nav { display: flex; order: 1; overflow-x: auto; padding: 4px 1rem 0; }
-  .tab { flex: none; margin: 0; border-radius: 8px 8px 0 0; }
-  .desk > main { flex: 1; }
-  .folder { border-radius: 0; }
-  .folder-head { padding: 0.75rem 1rem; }
-  .folder-head h2 { font-size: 1.375rem; }
-  .turns, .documents { padding: 0.5rem 1rem 1rem; }
-  .ask { padding: 0.75rem 1rem; }
-  .files li { grid-template-columns: minmax(0, 1fr); }
+.topic-mark {
+  &[data-mark="0"] {
+    --mark: #8fb8ff;
+  }
+  &[data-mark="1"] {
+    --mark: #ffb27d;
+  }
+  &[data-mark="2"] {
+    --mark: #8ed6a5;
+  }
+  &[data-mark="3"] {
+    --mark: #f5a3c0;
+  }
+  &[data-mark="4"] {
+    --mark: #c9aefc;
+  }
+  &[data-mark="5"] {
+    --mark: #7ed3d8;
+  }
+  color: var(--mark);
 }
