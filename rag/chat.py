@@ -8,7 +8,7 @@ from google.genai import types
 
 from rag import search
 
-MODEL = os.environ.get("CHAT_MODEL") or "gemini-3.5-flash-lite"
+MODEL = os.environ.get("CHAT_MODEL") or "gemini-3.1-flash-lite"
 # shortcut: angka sementara dari 5 soal tanpa jawaban, ganti setelah task ambang selesai.
 MAX_DISTANCE = 0.30
 NOT_FOUND = "TIDAK_ADA"
