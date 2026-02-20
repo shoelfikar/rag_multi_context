@@ -1,0 +1,146 @@
+# RAG Multi Context
+
+A self-hosted knowledge base for separate topics. Upload documents to a topic, ask questions in Indonesian or English, and get answers that cite the file and page they came from.
+
+![A question about passports answered in Indonesian, with the cited passage from the English law open in a side panel](docs/screenshot.png)
+
+## Features
+
+- **Isolated topics.** Each topic has its own folder and its own database table. A question searches one topic only, and the server never guesses which one.
+- **Cross-language search.** Ask in Indonesian about an English document, or the other way round.
+- **Checkable answers.** Click a citation to read the exact passage next to the answer. The backend removes any citation that is not in the search results.
+- **Honest fallback.** When a topic does not contain the answer, the reply comes from the model's general knowledge and is clearly labelled as not from your documents.
+- **Many formats.** PDF (including scans), Word, Excel, PowerPoint, Markdown and HTML.
+- **Small enough for a Raspberry Pi 4.** Uploads are queued and processed in the background, one file at a time.
+
+The web interface is in Indonesian.
+
+## How it works
+
+```mermaid
+flowchart LR
+    Upload[Upload] --> Queue[(SQLite queue)] --> Worker[Worker:<br/>Docling and Tesseract]
+    Worker -->|chunks and embeddings| DB[(LanceDB:<br/>one table per topic)]
+    Question[Question] --> Search[Search one topic] --> Answer[Gemini writes a<br/>cited answer]
+    DB --> Search
+```
+
+| Part | Built with |
+|---|---|
+| Reading documents | [Docling](https://github.com/docling-project/docling), Tesseract OCR (`ind` + `eng`) |
+| Embeddings | `gemini-embedding-2`, 768 dimensions |
+| Storage | [LanceDB](https://github.com/lancedb/lancedb), and SQLite for the upload queue |
+| Answers | `gemini-3.1-flash-lite` (change it with `CHAT_MODEL` in `.env`) |
+| Backend | Python, Starlette |
+| Frontend | React, Vite, Tailwind CSS, shadcn/ui on Base UI |
+
+## Before you start
+
+> [!WARNING]
+> Document text and questions are sent to the Gemini API. On the free tier, [Google may use that content](https://ai.google.dev/gemini-api/terms) to improve its products, so do not upload private or confidential documents.
+
+You need:
+
+- [uv](https://docs.astral.sh/uv/), which also installs Python 3.12
+- Node.js
+- Tesseract with the `ind` and `eng` language data. `tesseract --list-langs` should show both.
+- A [Gemini API key](https://aistudio.google.com/apikey)
+
+## Run it locally
+
+1. Install the dependencies and build the web interface.
+
+   ```bash
+   uv sync
+   (cd web && npm ci && npm run build)
+   ```
+
+2. Create a certificate. The login cookie only works over HTTPS.
+
+   ```bash
+   mkdir -p certs
+   openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=localhost" \
+     -addext "subjectAltName=DNS:localhost" \
+     -keyout certs/server-key.pem -out certs/server.pem
+   ```
+
+3. Choose a password of at least 12 characters. This prints a `WEB_PASSWORD_HASH=...` line.
+
+   ```bash
+   uv run python -m rag.web password
+   ```
+
+4. Create `.env` in the project folder.
+
+   ```ini
+   GEMINI_API_KEY=your-key
+   DOCUMENTS_DIR=documents
+   WEB_ORIGIN=https://localhost:8443
+   WEB_PASSWORD_HASH=the-hash-from-step-3
+   WEB_CERT=certs/server.pem
+   WEB_KEY=certs/server-key.pem
+   ```
+
+5. Start the web server and the worker in two terminals.
+
+   ```bash
+   uv run --env-file .env python -m rag.web
+   ```
+
+   ```bash
+   uv run --env-file .env python -m rag.worker
+   ```
+
+6. Open <https://localhost:8443>. The browser warns about the self-signed certificate the first time. The first upload also downloads the Docling models, about 500 MB.
+
+### Index a folder from the terminal
+
+Put files in `documents/<topic>/`, then run:
+
+```bash
+uv run --env-file .env python -m rag.ingest <topic>
+```
+
+Running it again only processes files that changed, and removes deleted files from the index.
+
+## Deploy with Docker
+
+[`compose.yaml`](compose.yaml) is set up for a Raspberry Pi 4 on a home network. Before using it elsewhere:
+
+- Change `192.168.1.100` under `ports` to your server's address, and set `WEB_ORIGIN` in `.env` to the same address, such as `https://192.168.1.100:8443`.
+- Create the certificate for that address, for example with `subjectAltName=IP:192.168.1.100`.
+- Adjust `cpuset` if the machine has fewer than four cores.
+
+The containers run as user 1000, which must be able to read `certs/` and write to `data/` and `documents/`. Build the web interface first, because the image copies `web/dist`:
+
+```bash
+(cd web && npm ci && npm run build)
+mkdir -p data documents
+docker compose up -d --build
+```
+
+The app is designed for one user on a trusted network. Do not expose it to the internet.
+
+## Limits
+
+- The free Gemini tier used here allows 1,000 embeddings per day. Every chunk and every question uses one. When the quota runs out, uploads wait and continue by themselves.
+- A Raspberry Pi 4 needs roughly 30 to 60 seconds per PDF page. Index large collections on a faster machine.
+- Chat history is not saved, and sessions end when the server restarts.
+- Topics and documents cannot be deleted from the web interface yet.
+
+## Tests
+
+```bash
+uv run pytest
+```
+
+The browser tests start their own server with a fake Gemini, so they need no API key. They cover the full upload-to-answer flow and 28 screen states, including accessibility and content security policy checks. Point `E2E_BROWSER` to an installed Chromium-based browser:
+
+```bash
+cd web
+E2E_BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" npx playwright test
+```
+
+## Evaluation
+
+[`eval/questions.jsonl`](eval/questions.jsonl) holds 50 questions about Indonesian tax and immigration law, each with the page that answers it. On the 25 practice questions, the right page was in the top five results for 19 of the 20 that have an answer, and all 19 were cited correctly. All 5 questions without an answer were labelled as not from the documents. The other 25 questions are reserved for a final test that has not been run yet. Details are in [`eval/results.md`](eval/results.md) (in Indonesian).
