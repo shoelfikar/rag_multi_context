@@ -7,6 +7,7 @@ Pakai: uv run --env-file .env python -m eval.run <kuota> <potongan> [<potongan> 
 import json
 import sqlite3
 import sys
+from dataclasses import replace
 from functools import cache
 
 import numpy as np
@@ -16,7 +17,7 @@ from rag import ingest, library, search
 
 TOP = 5
 DEPTH = 10  # MRR dihitung sampai peringkat ini
-FULL = 3072  # embedding lengkap; ukuran yang lebih kecil adalah potongan depannya
+FULL = replace(search.GEMINI, dimensions=3072)  # ukuran yang lebih kecil adalah potongan depannya
 SMALL = 128  # potongan di bawah ini digabung dengan sesudahnya
 WAITING = {  # terlalu besar untuk kuota eksperimen; baru diindeks setelah cara memotong dipilih
     "sdsn-uu-perpajakan-djp.pdf",
@@ -108,7 +109,7 @@ CUTS = {"struktur": structured, "gabung": merged, "tetap": fixed}
 
 
 def saved(prompts: list[str]) -> np.ndarray:
-    return np.array(ingest.embed_saved(prompts, lambda *_: None), dtype=np.float32)
+    return np.array(ingest.embed_saved(prompts, FULL, lambda *_: None), dtype=np.float32)
 
 
 def unsaved(prompts: list[str]) -> int:
@@ -116,7 +117,7 @@ def unsaved(prompts: list[str]) -> int:
     database = sqlite3.connect(ingest.cache_dir() / "embeddings.sqlite")
     known = {key for (key,) in database.execute("select key from embedding")}
     database.close()
-    return len({ingest.embedding_key(text) for text in prompts} - known)
+    return len({ingest.embedding_key(text, FULL) for text in prompts} - known)
 
 
 def shorten(vectors: np.ndarray, size: int) -> np.ndarray:
@@ -139,12 +140,15 @@ def nearest(question: dict, cut: str, vector: np.ndarray, matrix: np.ndarray) ->
 
 def main() -> None:
     quota, cuts = int(sys.argv[1]), sys.argv[2:]
-    search.DIMENSIONS = FULL
     questions = [json.loads(line) for line in QUESTIONS.open()]
     questions = [q for q in questions if q["split"] == "latihan" and q["type"] != "none"]
     topics = sorted({q["topic"] for q in questions})
-    asked = [f"task: search result | query: {q['question']}" for q in questions]
-    prompts = {(c, t): [ingest.prompt(x["title"], x["text"]) for x in chunks(c, t)] for c in cuts for t in topics}
+    asked = [FULL.query.format(text=q["question"]) for q in questions]
+    prompts = {
+        (c, t): [FULL.document.format(title=x["title"], text=x["text"]) for x in chunks(c, t)]
+        for c in cuts
+        for t in topics
+    }
     for cut in cuts:
         sizes = sorted(tokens(x["text"]) for t in topics for x in chunks(cut, t))
         print(f"{cut}: {len(sizes)} potongan, median {sizes[len(sizes) // 2]} token, "
@@ -160,7 +164,7 @@ def main() -> None:
     except search.GeminiError as error:
         raise SystemExit(f"Berhenti, yang sudah jadi tersimpan. {error}") from error
     for cut in cuts:
-        for size in (FULL, 768):
+        for size in (FULL.dimensions, search.GEMINI.dimensions):
             ranks = []
             for question, query in zip(questions, queries):
                 matrix = shorten(matrices[cut, question["topic"]], size)

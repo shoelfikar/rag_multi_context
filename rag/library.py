@@ -39,10 +39,12 @@ def topic_folder(topic: str) -> Path:
     return documents_dir() / topic
 
 
-def create_topic(topic: str) -> None:
+def create_topic(topic: str, model: search.Model = search.GEMINI) -> None:
     check_name(topic)
-    if topic in topics():
+    # Indeks yang tertinggal tanpa foldernya mungkin memakai model lain.
+    if topic in topics() or topic in search.list_topics():
         raise FileExistsError(f"Topik {topic!r} sudah ada")
+    search.create_table(topic, model)
     (documents_dir() / topic).mkdir(parents=True)
 
 

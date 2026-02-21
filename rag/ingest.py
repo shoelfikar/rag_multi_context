@@ -39,20 +39,11 @@ MAX_TOKENS = 512
 PIECE = 50
 BATCH = 20
 READER = "docling-tesseract-eng-fast"
-# Berubahnya salah satu nilai ini membuat semua file diindeks ulang.
-CONFIG = f"{READER}/{PIECE}/{MAX_TOKENS}/{search.MODEL}/{search.DIMENSIONS}"
-SCHEMA = pa.schema(
-    {
-        "id": pa.string(),
-        "file": pa.string(),
-        "sha": pa.string(),
-        "config": pa.string(),
-        "pages": pa.list_(pa.int32()),
-        "location": pa.string(),
-        "text": pa.string(),
-        "vector": pa.list_(pa.float32(), search.DIMENSIONS),
-    }
-)
+
+
+def config(model: search.Model) -> str:
+    """Berubahnya salah satu nilai ini membuat semua file diindeks ulang."""
+    return f"{READER}/{PIECE}/{MAX_TOKENS}/{model.key}"
 
 
 def cache_dir() -> Path:
@@ -165,18 +156,14 @@ def split(path: Path, sha: str, progress: Progress) -> list[dict]:
 # --- Menyimpan ---
 
 
-def prompt(title: str, text: str) -> str:
-    return f"title: {title} | text: {text}"
+def embedding_key(text: str, model: search.Model) -> str:
+    # Tanpa config(): teks yang sama tidak perlu memakai kuota lagi saat cara bacanya berubah.
+    return hashlib.sha256(f"{model.key}\0{text}".encode()).hexdigest()
 
 
-def embedding_key(text: str) -> str:
-    # Tanpa CONFIG: teks yang sama tidak perlu memakai kuota lagi saat cara bacanya berubah.
-    return hashlib.sha256(f"{search.MODEL}/{search.DIMENSIONS}\0{text}".encode()).hexdigest()
-
-
-def embed_saved(prompts: list[str], progress: Progress) -> list[list[float]]:
+def embed_saved(prompts: list[str], model: search.Model, progress: Progress) -> list[list[float]]:
     """Embed bertahap dan simpan tiap tahap, supaya bisa dilanjutkan besok kalau kuota habis."""
-    keys = [embedding_key(text) for text in prompts]
+    keys = [embedding_key(text, model) for text in prompts]
     database = sqlite3.connect(cache_dir() / "embeddings.sqlite")
     try:
         database.execute("create table if not exists embedding (key text primary key, vector blob)")
@@ -188,7 +175,7 @@ def embed_saved(prompts: list[str], progress: Progress) -> list[list[float]]:
         for start in range(0, len(missing), BATCH):
             batch = missing[start : start + BATCH]
             progress("Membuat embedding", len(known), len(keys))
-            vectors = search.embed([text for _, text in batch])
+            vectors = search.embed([text for _, text in batch], model)
             for (key, _), vector in zip(batch, vectors, strict=True):
                 known[key] = vector
                 database.execute("insert into embedding values (?, ?)", [key, array("f", vector).tobytes()])
@@ -203,7 +190,9 @@ def sql(text: str) -> str:
 
 
 def open_table(topic: str):
-    return search.connect().create_table(topic, schema=SCHEMA, exist_ok=True)
+    if topic not in search.list_topics():
+        search.create_table(topic, search.GEMINI)
+    return search.connect().open_table(topic)
 
 
 def stored_versions(table) -> dict[str, tuple[str, str]]:
@@ -213,10 +202,12 @@ def stored_versions(table) -> dict[str, tuple[str, str]]:
 
 def index_file(table, name: str, path: Path, sha: str, progress: Progress) -> int:
     """Baca, potong, embed, lalu ganti semua potongan lama file ini."""
+    model = search.model_of(table)
     chunks = split(path, sha, progress)
-    vectors = embed_saved([prompt(path.stem, chunk["text"]) for chunk in chunks], progress)
+    prompts = [model.document.format(title=path.stem, text=chunk["text"]) for chunk in chunks]
+    vectors = embed_saved(prompts, model, progress)
     rows = [
-        {"id": f"{name}#{i}", "file": name, "sha": sha, "config": CONFIG, "vector": vector, **chunk}
+        {"id": f"{name}#{i}", "file": name, "sha": sha, "config": config(model), "vector": vector, **chunk}
         for i, (chunk, vector) in enumerate(zip(chunks, vectors, strict=True))
     ]
     # Satu commit: potongan lama file ini diganti utuh, tidak pernah setengah jadi.
@@ -225,7 +216,7 @@ def index_file(table, name: str, path: Path, sha: str, progress: Progress) -> in
         .when_matched_update_all()
         .when_not_matched_insert_all()
         .when_not_matched_by_source_delete(f"file = {sql(name)}")
-        .execute(pa.Table.from_pylist(rows, schema=SCHEMA))
+        .execute(pa.Table.from_pylist(rows, schema=table.schema))
     )
     return len(rows)
 
@@ -250,7 +241,7 @@ def ingest_file(topic: str, name: str, progress: Progress) -> int:
     path = library.files(topic)[name]
     table, sha = open_table(topic), digest(path)
     old = stored_versions(table).get(name)
-    if old == (sha, CONFIG):
+    if old == (sha, config(search.model_of(table))):
         return table.count_rows(f"file = {sql(name)}")
     count = index_file(table, name, path, sha, progress)
     if old:
@@ -266,6 +257,7 @@ def ingest(topic: str) -> dict:
         raise ValueError(f"Tidak ada dokumen yang didukung di topik {topic!r}. Indeks tidak diubah.")
 
     table = open_table(topic)
+    current = config(search.model_of(table))
     indexed = stored_versions(table)
     report = {
         "indexed": {},
@@ -279,7 +271,7 @@ def ingest(topic: str) -> dict:
 
     shas = {name: digest(path) for name, path in files.items()}
     for name, path in files.items():
-        if indexed.get(name) == (shas[name], CONFIG):
+        if indexed.get(name) == (shas[name], current):
             report["unchanged"].append(name)
             continue
         print(f"Memproses {name} ...", flush=True)

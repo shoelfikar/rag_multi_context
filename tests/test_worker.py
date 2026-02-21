@@ -56,7 +56,7 @@ def test_quota_keeps_the_file_queued(write, monkeypatch):
     upload(write, "a.md", "# A\n\nIsi a.")
     working = search.embed
 
-    def exhausted(texts):
+    def exhausted(texts, model):
         raise search.QuotaExceeded("habis")
 
     monkeypatch.setattr(search, "embed", exhausted)

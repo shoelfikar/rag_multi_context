@@ -129,11 +129,11 @@ def test_resumes_after_quota_runs_out(write, monkeypatch):
     monkeypatch.setattr(ingest, "BATCH", 2)
     real, sent = search.embed, []
 
-    def limited(texts):
+    def limited(texts, model):
         if len(sent) >= 4:
             raise search.GeminiError("Kuota Gemini habis (429)")
         sent.extend(texts)
-        return real(texts)
+        return real(texts, model)
 
     monkeypatch.setattr(search, "embed", limited)
     with pytest.raises(search.GeminiError):
@@ -141,7 +141,7 @@ def test_resumes_after_quota_runs_out(write, monkeypatch):
     assert rows("t") == []
 
     later = []
-    monkeypatch.setattr(search, "embed", lambda texts: later.extend(texts) or real(texts))
+    monkeypatch.setattr(search, "embed", lambda texts, model: later.extend(texts) or real(texts, model))
     assert ingest.ingest("t")["indexed"] == {"a.md": 5}
     assert len(later) == 1 and len(rows("t")) == 5
 
@@ -149,6 +149,6 @@ def test_resumes_after_quota_runs_out(write, monkeypatch):
 def test_changed_reader_does_not_spend_quota_on_the_same_text(write, monkeypatch):
     write("t/a.md", "# A\n\nIsi a.")
     ingest.ingest("t")
-    monkeypatch.setattr(ingest, "CONFIG", "baru")
-    monkeypatch.setattr(search, "embed", lambda texts: pytest.fail("embedding lama tidak dipakai"))
+    monkeypatch.setattr(ingest, "READER", "baru")
+    monkeypatch.setattr(search, "embed", lambda *_: pytest.fail("embedding lama tidak dipakai"))
     assert ingest.ingest("t")["indexed"] == {"a.md": 1}

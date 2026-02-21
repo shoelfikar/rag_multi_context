@@ -68,8 +68,8 @@ def ask(question: dict) -> dict:
 def main() -> None:
     questions = [json.loads(line) for line in QUESTIONS.open()]
     questions = [question for question in questions if question["split"] == "latihan"]
-    embed = functools.cache(lambda text: search_embed([text])[0])
-    search_embed, search.embed = search.embed, lambda texts, attempts=1: [embed(text) for text in texts]
+    embed = functools.cache(lambda text, model: search_embed([text], model)[0])
+    search_embed, search.embed = search.embed, lambda texts, model, attempts=1: [embed(text, model) for text in texts]
 
     folder = Path(os.environ.get("DATA_DIR", "data")) / "eval"
     folder.mkdir(exist_ok=True)

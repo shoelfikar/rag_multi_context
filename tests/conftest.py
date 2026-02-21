@@ -7,13 +7,13 @@ import pytest
 from rag import search
 
 
-def fake_embed(texts, attempts=1):
-    """Vektor dari kata-katanya: teks yang berbagi kata berada berdekatan."""
+def fake_embed(texts, model, attempts=1):
+    """Vektor dari kata-katanya: teks yang berbagi kata berada berdekatan, kalau modelnya sama."""
     vectors = []
     for text in texts:
-        vector = [0.0] * search.DIMENSIONS
+        vector = [0.0] * model.dimensions
         for word in re.findall(r"\w+", text.lower()):
-            vector[int(hashlib.md5(word.encode()).hexdigest(), 16) % search.DIMENSIONS] += 1
+            vector[int(hashlib.md5(f"{model.name}{word}".encode()).hexdigest(), 16) % model.dimensions] += 1
         norm = math.sqrt(sum(x * x for x in vector)) or 1
         vectors.append([x / norm for x in vector])
     return vectors

@@ -183,7 +183,7 @@ async def ask(request: Request) -> Response:
     topic, question, history = data.get("topic"), data.get("question"), data.get("history", [])
     if not isinstance(question, str) or not 0 < len(question.strip()) <= 2000:
         raise ValueError("Pertanyaan harus berisi 1 sampai 2.000 karakter")
-    if topic not in search.list_topics():
+    if not search.indexed_files(topic):
         raise search.UnknownTopic("Topik ini belum punya dokumen yang selesai diproses")
     try:
         turns = [(str(turn["question"])[:2000], str(turn["answer"])[:8000]) for turn in history[-3:]]
