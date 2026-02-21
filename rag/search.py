@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import timedelta
@@ -21,12 +22,18 @@ class Model:
     dimensions: int
     query: str  # awalan resmi modelnya, dengan tempat untuk {text}
     document: str  # dengan tempat untuk {title} dan {text}
+    provider: str = ""  # slug penyedia di OpenRouter; kosong berarti Gemini langsung
 
     @property
     def key(self) -> str:
-        return f"{self.name}/{self.dimensions}"
+        return "/".join(filter(None, [self.provider, self.name, str(self.dimensions)]))
+
+    @property
+    def service(self) -> str:
+        return "OpenRouter" if self.provider else "Gemini"
 
 
+OPENROUTER = "https://openrouter.ai/api/v1/embeddings"
 GEMINI = Model(
     "gemini-embedding-2", 768, "task: search result | query: {text}", "title: {title} | text: {text}"
 )
@@ -36,12 +43,47 @@ class UnknownTopic(ValueError):
     pass
 
 
-class GeminiError(RuntimeError):
-    pass
+class ServiceError(RuntimeError):
+    """Isi error hanya untuk log. `message` untuk pengguna, `service` untuk antrean."""
+
+    service = ""
+    message = "Layanan AI memberi jawaban yang tidak lengkap. Coba lagi."
 
 
-class QuotaExceeded(GeminiError):
-    pass
+class MustWait(ServiceError):
+    """Bukan salah dokumennya: upload menunggu dengan status `waiting`, bukan gagal."""
+
+    waiting = ""
+
+
+class GeminiError(ServiceError):
+    service = "Gemini"
+    message = "Gemini tidak bisa menjawab saat ini. Coba lagi sebentar lagi."
+
+
+class QuotaExceeded(GeminiError, MustWait):
+    message = "Kuota Gemini gratis sedang habis, jadi pertanyaan ini belum terjawab. Coba lagi nanti."
+    waiting = "Kuota Gemini habis, menunggu dicoba lagi"
+
+
+class OpenRouterError(ServiceError):
+    service = "OpenRouter"
+    message = "OpenRouter menolak model topik ini. Penyebabnya ada di log server."
+
+
+class CreditExhausted(OpenRouterError, MustWait):
+    message = "Saldo OpenRouter habis, jadi pertanyaan ini belum terjawab. Isi saldonya, lalu coba lagi."
+    waiting = "Saldo OpenRouter habis, menunggu diisi"
+
+
+class RateLimited(OpenRouterError, MustWait):
+    message = "OpenRouter sedang membatasi permintaan. Coba lagi sebentar lagi."
+    waiting = "Permintaan dibatasi OpenRouter, menunggu dicoba lagi"
+
+
+class OpenRouterDown(OpenRouterError, MustWait):
+    message = "OpenRouter tidak bisa dihubungi. Coba lagi sebentar lagi."
+    waiting = "OpenRouter tidak bisa dihubungi, menunggu dicoba lagi"
 
 
 def connect() -> lancedb.DBConnection:
@@ -70,6 +112,10 @@ def model_of(table) -> Model:
     """Model yang membuat tabel ini. Model lain memberi hasil ngawur tanpa error."""
     record = (table.schema.metadata or {}).get(b"embedding")
     return Model(**json.loads(record)) if record else GEMINI  # tabel lama selalu memakai Gemini
+
+
+def topic_model(topic: str) -> Model:
+    return model_of(connect().open_table(topic))
 
 
 def list_topics() -> list[str]:
@@ -105,6 +151,14 @@ def embed(texts: list[str], model: Model, attempts: int = 6) -> list[list[float]
 
     Enam percobaan cukup untuk melewati batas per menit; batas per hari tetap gagal.
     """
+    vectors = openrouter(texts, model, attempts) if model.provider else gemini_vectors(texts, model, attempts)
+    if [len(vector) for vector in vectors] != [model.dimensions] * len(texts):
+        sizes = sorted({len(vector) for vector in vectors})
+        raise ServiceError(f"{model.key}: {len(vectors)} embedding berukuran {sizes} untuk {len(texts)} teks")
+    return vectors
+
+
+def gemini_vectors(texts: list[str], model: Model, attempts: int) -> list[list[float]]:
     with gemini(attempts) as client:
         response = client.models.embed_content(
             model=model.name,
@@ -112,10 +166,48 @@ def embed(texts: list[str], model: Model, attempts: int = 6) -> list[list[float]
             contents=[types.Content(parts=[types.Part(text=text)]) for text in texts],
             config=types.EmbedContentConfig(output_dimensionality=model.dimensions),
         )
-    vectors = [embedding.values for embedding in response.embeddings]
-    if len(vectors) != len(texts):
-        raise GeminiError(f"Gemini mengembalikan {len(vectors)} embedding untuk {len(texts)} teks")
-    return vectors
+    return [embedding.values for embedding in response.embeddings]
+
+
+def openrouter(texts: list[str], model: Model, attempts: int) -> list[list[float]]:
+    if not os.environ.get("OPENROUTER_API_KEY"):
+        raise OpenRouterError("OPENROUTER_API_KEY kosong di .env")
+    request = {
+        "model": model.name,
+        "input": texts,
+        "dimensions": model.dimensions,
+        # Satu penyedia yang tidak menyimpan data. Penyedia lain bisa memakai presisi berbeda.
+        "provider": {"only": [model.provider], "allow_fallbacks": False, "zdr": True},
+    }
+    headers = {"Authorization": f"Bearer {os.environ['OPENROUTER_API_KEY']}"}
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(min(5 * 2 ** (attempt - 1), 60))
+        try:
+            response = httpx2.post(OPENROUTER, json=request, headers=headers, timeout=60)
+            answer = response.json()
+        except httpx2.HTTPError as problem:
+            error = OpenRouterDown(f"OpenRouter tidak bisa dihubungi: {problem}")
+            continue
+        except ValueError:
+            error = OpenRouterDown(f"OpenRouter menjawab {response.status_code} tanpa JSON")
+            continue
+        if "data" in answer:
+            return [item["embedding"] for item in sorted(answer["data"], key=lambda item: item["index"])]
+        problem = answer.get("error") or {}
+        code = problem.get("code") or response.status_code
+        source = (problem.get("metadata") or {}).get("limit_source", "")
+        detail = f"OpenRouter ({code}): {problem.get('message')}"
+        # Batas kredit pada key memakai 403, bukan 402.
+        if code == 402 and source != "openrouter_in_flight_budget" or code == 403 and source:
+            raise CreditExhausted(detail)
+        if code in (402, 429):
+            error = RateLimited(detail)
+        elif code == 408 or code >= 500:
+            error = OpenRouterDown(detail)
+        else:
+            raise OpenRouterError(detail)
+    raise error
 
 
 def search(topic: str, query: str, limit: int = 5) -> list[dict]:

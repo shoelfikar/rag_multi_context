@@ -138,14 +138,23 @@ def test_chat_streams_events(ready, monkeypatch):
     assert text["text"] == "('pajak', 'apa?', [('2', 'j'), ('3', 'j'), ('4', 'j')])" and done == {"type": "done"}
 
 
-def test_exhausted_quota_is_explained(ready, monkeypatch):
-    def exhausted(*args):
-        raise search.QuotaExceeded("rahasia internal")
+@pytest.mark.parametrize(
+    ("error", "words"),
+    [
+        (search.QuotaExceeded, "Kuota Gemini"),
+        (search.CreditExhausted, "Saldo OpenRouter habis"),
+        (search.RateLimited, "membatasi"),
+        (search.OpenRouterDown, "tidak bisa dihubungi"),
+    ],
+)
+def test_each_failing_service_is_explained(ready, monkeypatch, error, words):
+    def failing(*args):
+        raise error("rahasia internal")
         yield
 
-    monkeypatch.setattr(chat, "answer", exhausted)
-    [error] = events(ready.post("/api/chat", json={"topic": "pajak", "question": "apa?"}))
-    assert error["type"] == "error" and "Kuota Gemini" in error["message"] and "internal" not in error["message"]
+    monkeypatch.setattr(chat, "answer", failing)
+    [event] = events(ready.post("/api/chat", json={"topic": "pajak", "question": "apa?"}))
+    assert event["type"] == "error" and words in event["message"] and "internal" not in event["message"]
 
 
 @pytest.mark.parametrize(

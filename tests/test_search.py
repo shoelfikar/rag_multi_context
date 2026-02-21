@@ -1,4 +1,8 @@
+import json
 import socket
+import threading
+from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
 
 import pytest
@@ -90,14 +94,14 @@ def fake_client(monkeypatch, vectors_for):
 
 
 def test_embed_sends_each_text_as_its_own_content(monkeypatch):
-    calls = fake_client(monkeypatch, lambda contents: [[1.0]] * len(contents))
+    calls = fake_client(monkeypatch, lambda contents: [[1.0] * 768] * len(contents))
     assert len(search.embed(["a", "b", "c"], search.GEMINI)) == 3
     assert [content.parts[0].text for content in calls[0]["contents"]] == ["a", "b", "c"]
 
 
 def test_embed_refuses_a_merged_embedding(monkeypatch):
-    fake_client(monkeypatch, lambda contents: [[1.0]])
-    with pytest.raises(search.GeminiError, match="1 embedding untuk 2 teks"):
+    fake_client(monkeypatch, lambda contents: [[1.0] * 768])
+    with pytest.raises(search.ServiceError, match=r"1 embedding berukuran \[768\] untuk 2 teks"):
         search.embed(["a", "b"], search.GEMINI)
 
 
@@ -112,3 +116,104 @@ def test_silent_gemini_is_given_up(monkeypatch):
         )
         with pytest.raises(search.GeminiError, match="tidak bisa dihubungi"):
             search.embed(["a"], search.GEMINI, attempts=1)
+
+
+ROUTED = search.Model("pabrik/model", 2, "{text}", "{title} {text}", "penyedia/bf16")
+
+
+@pytest.fixture
+def openrouter(monkeypatch):
+    """Server palsu: isi `replies` dengan (status, isi), lalu periksa `requests`."""
+    replies, requests = [], []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+            requests.append((dict(self.headers), body))
+            status, reply = replies.pop(0)
+            self.send_response(status)
+            self.end_headers()
+            self.wfile.write(reply if isinstance(reply, bytes) else json.dumps(reply).encode())
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    monkeypatch.setattr(search, "OPENROUTER", f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setattr(search.time, "sleep", lambda seconds: None)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "rahasia-tes")
+    yield SimpleNamespace(replies=replies, requests=requests)
+    server.shutdown()
+    server.server_close()
+
+
+def vectors(*pairs):
+    return 200, {"data": [{"index": index, "embedding": vector} for index, vector in pairs]}
+
+
+def error(code, **metadata):
+    return code, {"error": {"code": code, "message": "rincian", "metadata": metadata}}
+
+
+def test_openrouter_request_is_pinned_to_one_provider_without_retention(openrouter):
+    openrouter.replies.append(vectors((1, [0.0, 1.0]), (0, [1.0, 0.0])))
+    assert search.embed(["a", "b"], ROUTED) == [[1.0, 0.0], [0.0, 1.0]]
+    [(headers, body)] = openrouter.requests
+    assert headers["Authorization"] == "Bearer rahasia-tes"
+    assert body == {
+        "model": "pabrik/model",
+        "input": ["a", "b"],
+        "dimensions": 2,
+        "provider": {"only": ["penyedia/bf16"], "allow_fallbacks": False, "zdr": True},
+    }
+
+
+@pytest.mark.parametrize("reply", [vectors((0, [1.0, 0.0])), vectors((0, [1.0]), (1, [1.0])), (200, {"data": []})])
+def test_wrong_number_or_size_of_vectors_is_refused(openrouter, reply):
+    openrouter.replies.append(reply)
+    with pytest.raises(search.ServiceError, match="untuk 2 teks"):
+        search.embed(["a", "b"], ROUTED)
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected", "tries"),
+    [
+        (error(402), search.CreditExhausted, 1),
+        (error(403, limit_source="openrouter_key_limit"), search.CreditExhausted, 1),
+        (error(402, limit_source="openrouter_in_flight_budget"), search.RateLimited, 2),
+        (error(429), search.RateLimited, 2),
+        (error(503), search.OpenRouterDown, 2),
+        ((502, b"<html>"), search.OpenRouterDown, 2),
+        (error(403), search.OpenRouterError, 1),
+        (error(404), search.OpenRouterError, 1),
+        ((200, {}), search.OpenRouterError, 1),
+    ],
+)
+def test_each_openrouter_failure_has_its_own_error(openrouter, reply, expected, tries):
+    openrouter.replies += [reply] * 2
+    with pytest.raises(search.OpenRouterError) as caught:
+        search.embed(["a"], ROUTED, attempts=2)
+    assert type(caught.value) is expected and len(openrouter.requests) == tries
+    assert "rahasia-tes" not in str(caught.value)
+
+
+def test_openrouter_recovers_after_a_short_failure(openrouter):
+    openrouter.replies += [error(429), vectors((0, [1.0, 0.0]))]
+    assert search.embed(["a"], ROUTED) == [[1.0, 0.0]]
+
+
+def test_unreachable_openrouter_and_missing_key(monkeypatch):
+    monkeypatch.setattr(search, "OPENROUTER", "http://127.0.0.1:1")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "rahasia-tes")
+    with pytest.raises(search.OpenRouterDown):
+        search.embed(["a"], ROUTED, attempts=1)
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    with pytest.raises(search.OpenRouterError, match="kosong"):
+        search.embed(["a"], ROUTED)
+
+
+def test_saved_embeddings_are_kept_apart():
+    base = ingest.embedding_key("teks", ROUTED)
+    for change in ({"name": "x"}, {"dimensions": 3}, {"provider": "lain"}):
+        assert ingest.embedding_key("teks", replace(ROUTED, **change)) != base

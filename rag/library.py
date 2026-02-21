@@ -83,10 +83,14 @@ def enqueue(topic: str, file: str) -> None:
         db.execute("insert or replace into job (topic, file) values (?, ?)", [topic, file])
 
 
-def claim() -> dict | None:
-    """Ambil file tertua yang menunggu dan tandai sedang diproses."""
+def claim(skip: list[str] = []) -> dict | None:
+    """Ambil file tertua yang menunggu, di luar topik `skip`, dan tandai sedang diproses."""
     with database() as db:
-        row = db.execute("select * from job where state = 'queued' order by id limit 1").fetchone()
+        row = db.execute(
+            f"select * from job where state = 'queued' and topic not in ({', '.join('?' * len(skip))})"
+            " order by id limit 1",
+            skip,
+        ).fetchone()
         if row:
             db.execute(
                 "update job set state = 'running', detail = '', attempts = attempts + 1 where id = ?",

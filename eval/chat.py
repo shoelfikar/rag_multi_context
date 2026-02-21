@@ -82,7 +82,7 @@ def main() -> None:
             for question in [question for question in questions if question["id"] not in answered]:
                 try:
                     results.append(ask(question))
-                except search.GeminiError as error:
+                except search.ServiceError as error:
                     stopped = next((l for l in str(error).splitlines() if "limit:" in l), str(error))
                     break
                 output.write(json.dumps(results[-1], ensure_ascii=False) + "\n")

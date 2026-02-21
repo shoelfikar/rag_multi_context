@@ -161,7 +161,7 @@ def main() -> None:
     try:
         queries = saved(asked)
         matrices = {key: saved(group) for key, group in prompts.items()}
-    except search.GeminiError as error:
+    except search.ServiceError as error:
         raise SystemExit(f"Berhenti, yang sudah jadi tersimpan. {error}") from error
     for cut in cuts:
         for size in (FULL.dimensions, search.GEMINI.dimensions):

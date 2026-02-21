@@ -277,7 +277,7 @@ def ingest(topic: str) -> dict:
         print(f"Memproses {name} ...", flush=True)
         try:
             report["indexed"][name] = index_file(table, name, path, shas[name], lambda *_: None)
-        except search.GeminiError:
+        except search.ServiceError:
             raise
         except Exception as error:  # satu file rusak tidak boleh menghentikan file lain
             report["failed"][name] = reason(error)
@@ -290,7 +290,7 @@ def main() -> None:
         raise SystemExit("Pakai: python -m rag.ingest <topik>")
     try:
         report = ingest(sys.argv[1])
-    except (ValueError, search.GeminiError) as error:
+    except (ValueError, search.ServiceError) as error:
         raise SystemExit(f"Berhenti: {error}") from error
     for name, count in report["indexed"].items():
         print(f"  diindeks       {name} ({count} potongan)")

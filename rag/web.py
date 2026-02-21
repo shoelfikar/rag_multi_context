@@ -195,13 +195,9 @@ async def ask(request: Request) -> Response:
             for event in chat.answer(topic, question.strip(), turns):
                 yield {"data": json.dumps(event, ensure_ascii=False)}
             yield {"data": json.dumps({"type": "done"})}
-        except search.QuotaExceeded:
-            message = "Kuota Gemini gratis sedang habis, jadi pertanyaan ini belum terjawab. Coba lagi nanti."
-            yield {"data": json.dumps({"type": "error", "message": message})}
-        except search.GeminiError as error:
+        except search.ServiceError as error:
             print(error, file=sys.stderr, flush=True)
-            message = "Gemini tidak bisa menjawab saat ini. Coba lagi sebentar lagi."
-            yield {"data": json.dumps({"type": "error", "message": message})}
+            yield {"data": json.dumps({"type": "error", "message": error.message})}
 
     return EventSourceResponse(iterate_in_threadpool(events()))
 
