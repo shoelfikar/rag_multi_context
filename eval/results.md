@@ -27,24 +27,30 @@ Google menjadwalkan penghentiannya pada 7 Mei 2027; penggantinya diatur lewat `C
 
 ## Mesin OCR (23 Desember 2026)
 
-Lima halaman scan yang ditranskrip manual, dijalankan dengan `python -m eval.ocr`. Setiap mesin memakai
-Docling yang sama; waktu dan memori di Raspberry Pi 4 diukur pada dua halaman, setelah model dimuat.
+Dua ukuran, dengan Docling yang sama untuk setiap mesin:
 
-| | Teks bawaan PDF | Tesseract `ind+eng` | RapidOCR `latin` |
-|---|---:|---:|---:|
-| Kata cocok dengan transkrip | 93,2% | 96,8% | 98,3% |
-| Huruf salah, tanpa halaman tabel | 1,5–3,9% | 1,1–3,5% | 1,4–3,4% |
-| Waktu per halaman di Mac | 0,7 detik | 2,8 detik | 2,5 detik |
-| Waktu per halaman di Pi 4 (2 core) | – | 35,9 detik | 51,8 detik |
-| Memori puncak di Pi 4 | – | 1.153 MB | 1.502 MB |
+- **Angka:** undang-undang menulis tarif dan nominal dua kali, misalnya "0,5% (nol koma lima persen)".
+  Angkanya dicocokkan dengan ejaannya di semua 102 halaman scan yang memuatnya (`eval.ocr angka`).
+- **Kata:** dibandingkan dengan transkrip manual lima halaman (`eval.ocr`).
 
-**Dipilih: Tesseract.** RapidOCR sedikit lebih teliti, tetapi 44% lebih lambat di Pi, memakai 350 MB lebih
-banyak, dan menambah dependensi. Selisihnya sekitar 13 kata dari 900, sebagian besar titik-titik dan nomor
-halaman. Lima halaman terlalu sedikit untuk memastikan selisih sekecil itu.
+| | Teks bawaan PDF | Tesseract `ind+eng` | Tesseract `eng` | RapidOCR `latin` |
+|---|---:|---:|---:|---:|
+| Tarif benar | – | 207 dari 218 | **216 dari 216** | 216 dari 218 |
+| Nominal rupiah benar | – | 95 dari 95 | 86 dari 90 | 94 dari 95 |
+| Kata cocok dengan transkrip | 93,2% | 96,8% | 97,2% | 98,3% |
+| Waktu per halaman di Mac | 0,7 detik | 2,7 detik | 2,5 detik | 2,5 detik |
+| Waktu per halaman di Pi 4 (2 core) | – | 35,9 detik | 34,5 detik | 51,8 detik |
+| Memori puncak di Pi 4 | – | 1.153 MB | 997 MB | 1.502 MB |
 
-- Teks bawaan PDF gugur: beberapa tarif salah atau hilang, misalnya 1,2%, 6%, dan lapisan tarif 5–35%.
-- Di satu halaman tabel, ketiganya punya huruf salah sekitar 76% karena urutan bacanya berbeda dari
-  transkrip. Kata cocoknya 1 salah di Tesseract dan 0 di RapidOCR, jadi isinya terbaca.
+**Dipilih: Tesseract `eng`**, menggantikan `ind+eng`.
+
+- Model `ind` tidak mengenal tanda "%", sehingga 0,5% terbaca "0,546" dan 12% terbaca "124". Kesalahan
+  ini terlihat seperti angka yang wajar.
+- Kesalahan `eng` mudah dikenali: tiga kali "Rp5..." terbaca "Rps...", dan sekali "Rp0,0O". Ejaannya
+  tetap benar. Jumlah angkanya lebih sedikit (306, bukan 313) karena tujuh ejaan tidak terbaca utuh.
+- RapidOCR setara (3 salah), tetapi 44% lebih lambat di Pi dan menambah dependensi. Satu salahnya
+  mengubah 11% menjadi 1%.
+- Teks bawaan PDF gugur: beberapa tarif di halaman yang ditranskrip salah atau hilang.
 
 ## Ukuran embedding dan cara memotong (belum selesai)
 
@@ -62,3 +68,9 @@ embedding 3072 dimensi yang dinormalkan (diuji pada 5 potongan), jadi keduanya c
 - Satu potongan pendek (judul) di UU 12/1994 belum punya embedding dan dilewati di baris ketiga.
 - Soal latihannya hampir semua sudah terjawab, jadi selisih antarpilihan akan kecil. Kalau seri, yang
   lebih murah dan lebih sederhana yang dipilih.
+
+## Reranker (23 Desember 2026)
+
+`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`, reranker multibahasa kecil, di Raspberry Pi 4 dengan 2 core.
+Menilai 20 potongan untuk satu pertanyaan makan 11,0 detik (150 token) sampai 25,1 detik (340 token), dengan
+memori puncak 1.267 MB. Batasnya 5 detik, dan container web hanya punya 512 MB. **Dicoret.**

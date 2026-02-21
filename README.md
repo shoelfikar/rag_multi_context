@@ -27,7 +27,7 @@ flowchart LR
 
 | Part | Built with |
 |---|---|
-| Reading documents | [Docling](https://github.com/docling-project/docling), Tesseract OCR (`ind` + `eng`) |
+| Reading documents | [Docling](https://github.com/docling-project/docling), Tesseract OCR |
 | Embeddings | `gemini-embedding-2`, 768 dimensions |
 | Storage | [LanceDB](https://github.com/lancedb/lancedb), and SQLite for the upload queue |
 | Answers | `gemini-3.1-flash-lite` (change it with `CHAT_MODEL` in `.env`) |
@@ -43,7 +43,7 @@ You need:
 
 - [uv](https://docs.astral.sh/uv/), which also installs Python 3.12
 - Node.js
-- Tesseract with the `ind` and `eng` language data. `tesseract --list-langs` should show both.
+- Tesseract with the `eng` language data, which also reads Indonesian. `tesseract --list-langs` should show it.
 - A [Gemini API key](https://aistudio.google.com/apikey)
 
 ## Run it locally

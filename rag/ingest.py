@@ -38,7 +38,7 @@ MAX_TOKENS = 512
 # PDF dibaca bertahap: memori terbatas, dan yang terputus lanjut dari tahap terakhir.
 PIECE = 50
 BATCH = 20
-READER = "docling-tesseract-fast"
+READER = "docling-tesseract-eng-fast"
 # Berubahnya salah satu nilai ini membuat semua file diindeks ulang.
 CONFIG = f"{READER}/{PIECE}/{MAX_TOKENS}/{search.MODEL}/{search.DIMENSIONS}"
 SCHEMA = pa.schema(
@@ -84,7 +84,8 @@ def is_scan(page: pdfium.PdfPage) -> bool:
 
 @cache
 def converter(scan: bool) -> DocumentConverter:
-    ocr = TesseractCliOcrOptions(lang=["ind", "eng"], **({"mode": OcrMode.FULL_PAGE} if scan else {}))
+    # Model bahasa Indonesia tidak mengenal "%": 0,5% terbaca 0,546. Lihat eval/results.md.
+    ocr = TesseractCliOcrOptions(lang=["eng"], **({"mode": OcrMode.FULL_PAGE} if scan else {}))
     # GPU Mac gagal di macOS 14, dan homelab tidak punya GPU.
     options = PdfPipelineOptions(ocr_options=ocr, accelerator_options=AcceleratorOptions(device="cpu"))
     # Mode ACCURATE memakan 6 menit untuk satu halaman daftar isi di Raspberry Pi.
