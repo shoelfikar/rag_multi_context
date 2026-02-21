@@ -1,0 +1,175 @@
+"""Skor pencarian pada soal latihan: recall@5 dan MRR per pasangan bahasa.
+
+Pakai: uv run --env-file .env python -m eval.run <kuota> <potongan> [<potongan> ...]
+<kuota> adalah jumlah embedding baru yang boleh diminta. Nol berarti hanya menghitungnya.
+"""
+
+import json
+import sqlite3
+import sys
+from functools import cache
+
+import numpy as np
+
+from eval.chat import QUESTIONS, TRANSLATION, right_page
+from rag import ingest, library, search
+
+TOP = 5
+DEPTH = 10  # MRR dihitung sampai peringkat ini
+FULL = 3072  # embedding lengkap; ukuran yang lebih kecil adalah potongan depannya
+SMALL = 128  # potongan di bawah ini digabung dengan sesudahnya
+WAITING = {  # terlalu besar untuk kuota eksperimen; baru diindeks setelah cara memotong dipilih
+    "sdsn-uu-perpajakan-djp.pdf",
+    "uu-1-2022-hubungan-keuangan-pusat-daerah.pdf",
+    "uu-7-2021-harmonisasi-peraturan-perpajakan.pdf",
+    "uu-12-1985-pajak-bumi-bangunan.pdf",
+}
+
+
+# --- Skor ---
+
+
+def rank(question: dict, hits: list[dict]) -> int | None:
+    """Peringkat potongan pertama yang memuat halaman jawaban, mulai dari 1."""
+    return next((i for i, hit in enumerate(hits[:DEPTH], 1) if right_page(question, [hit])), None)
+
+
+def score(ranks: list[tuple[str, int | None]]) -> dict[str, dict]:
+    """Skor keseluruhan ("semua") dan per jenis soal, dari pasangan (jenis, peringkat)."""
+    groups = {"semua": [place for _, place in ranks]}
+    for kind, place in ranks:
+        groups.setdefault(kind, []).append(place)
+    return {
+        kind: {
+            "found": sum(place is not None and place <= TOP for place in places),
+            "total": len(places),
+            "recall": sum(place is not None and place <= TOP for place in places) / len(places),
+            "mrr": sum(1 / place for place in places if place) / len(places),
+        }
+        for kind, places in groups.items()
+        if places
+    }
+
+
+# --- Cara memotong ---
+
+
+def tokens(text: str) -> int:
+    return ingest.chunker().tokenizer.count_tokens(text)
+
+
+def structured(path) -> list[dict]:
+    """Cara yang dipakai sekarang: mengikuti pasal dan judul."""
+    return ingest.split(path, ingest.digest(path), lambda *_: None)
+
+
+def merged(path) -> list[dict]:
+    """Mengikuti struktur, tetapi potongan yang sangat pendek digabung dengan sesudahnya."""
+    result = []
+    for chunk in structured(path):
+        last = result[-1] if result else None
+        if last and last["size"] < SMALL and last["size"] + tokens(chunk["text"]) <= ingest.MAX_TOKENS:
+            last["text"] += "\n" + chunk["text"]
+            last["pages"] = sorted({*last["pages"], *chunk["pages"]})
+        else:
+            result.append(last := {"text": chunk["text"], "pages": chunk["pages"]})
+        last["size"] = tokens(last["text"])
+    return result
+
+
+def fixed(path) -> list[dict]:
+    """Ukuran tetap: 512 token, 64 di antaranya mengulang potongan sebelumnya."""
+    document = ingest.read(path, ingest.digest(path), lambda *_: None)
+    words = []
+    for item, _ in document.iterate_items():
+        text = item.export_to_markdown(document) if item.label == "table" else getattr(item, "text", "")
+        words += [(word, tokens(word), item.prov[0].page_no) for word in text.split()]
+    result, start = [], 0
+    while start < len(words):
+        end, size = start, 0
+        while end < len(words) and size + words[end][1] <= ingest.MAX_TOKENS:
+            size, end = size + words[end][1], end + 1
+        end = max(end, start + 1)
+        window = words[start:end]
+        result.append({"text": " ".join(w for w, *_ in window), "pages": sorted({p for *_, p in window})})
+        if end == len(words):
+            break
+        overlap = 0
+        while end - 1 > start and overlap + words[end - 1][1] <= 64:
+            overlap, end = overlap + words[end - 1][1], end - 1
+        start = end
+    return result
+
+
+CUTS = {"struktur": structured, "gabung": merged, "tetap": fixed}
+
+
+# --- Menjalankan ---
+
+
+def saved(prompts: list[str]) -> np.ndarray:
+    return np.array(ingest.embed_saved(prompts, lambda *_: None), dtype=np.float32)
+
+
+def unsaved(prompts: list[str]) -> int:
+    """Jumlah embedding yang masih harus diminta ke Gemini."""
+    database = sqlite3.connect(ingest.cache_dir() / "embeddings.sqlite")
+    known = {key for (key,) in database.execute("select key from embedding")}
+    database.close()
+    return len({ingest.embedding_key(text) for text in prompts} - known)
+
+
+def shorten(vectors: np.ndarray, size: int) -> np.ndarray:
+    cut = vectors[..., :size]
+    return cut / np.linalg.norm(cut, axis=-1, keepdims=True)
+
+
+@cache
+def chunks(cut: str, topic: str) -> list[dict]:
+    paths = {name: path for name, path in library.files(topic).items() if name not in WAITING}
+    return [{"file": name, "title": path.stem} | c for name, path in paths.items() for c in CUTS[cut](path)]
+
+
+def nearest(question: dict, cut: str, vector: np.ndarray, matrix: np.ndarray) -> list[dict]:
+    """Potongan terdekat, tanpa terjemahannya, supaya soal lintas bahasa benar-benar lintas bahasa."""
+    rows, distances = chunks(cut, question["topic"]), 1 - matrix @ vector
+    order = [i for i in np.argsort(distances) if rows[i]["file"] != TRANSLATION.get(question["type"])]
+    return [rows[i] | {"distance": float(distances[i])} for i in order[:DEPTH]]
+
+
+def main() -> None:
+    quota, cuts = int(sys.argv[1]), sys.argv[2:]
+    search.DIMENSIONS = FULL
+    questions = [json.loads(line) for line in QUESTIONS.open()]
+    questions = [q for q in questions if q["split"] == "latihan" and q["type"] != "none"]
+    topics = sorted({q["topic"] for q in questions})
+    asked = [f"task: search result | query: {q['question']}" for q in questions]
+    prompts = {(c, t): [ingest.prompt(x["title"], x["text"]) for x in chunks(c, t)] for c in cuts for t in topics}
+    for cut in cuts:
+        sizes = sorted(tokens(x["text"]) for t in topics for x in chunks(cut, t))
+        print(f"{cut}: {len(sizes)} potongan, median {sizes[len(sizes) // 2]} token, "
+              f"{sum(size < 32 for size in sizes)} di bawah 32 token")
+    new = unsaved(asked + [p for group in prompts.values() for p in group])
+    print(f"embedding baru yang dibutuhkan: {new}")
+    if new > quota:
+        raise SystemExit(f"Berhenti: lebih dari kuota yang diizinkan ({quota})")
+
+    try:
+        queries = saved(asked)
+        matrices = {key: saved(group) for key, group in prompts.items()}
+    except search.GeminiError as error:
+        raise SystemExit(f"Berhenti, yang sudah jadi tersimpan. {error}") from error
+    for cut in cuts:
+        for size in (FULL, 768):
+            ranks = []
+            for question, query in zip(questions, queries):
+                matrix = shorten(matrices[cut, question["topic"]], size)
+                hits = nearest(question, cut, shorten(query, size), matrix)
+                ranks.append((question["type"], rank(question, hits)))
+            print(f"\n{cut}, {size} dimensi")
+            for kind, s in score(ranks).items():
+                print(f"  {kind:<6} recall@5 {s['found']}/{s['total']} = {s['recall']:.2f}  MRR {s['mrr']:.3f}")
+
+
+if __name__ == "__main__":
+    main()

@@ -164,12 +164,18 @@ def split(path: Path, sha: str, progress: Progress) -> list[dict]:
 # --- Menyimpan ---
 
 
-def embed_chunks(title: str, texts: list[str], progress: Progress) -> list[list[float]]:
-    """Embed bertahap dan simpan tiap tahap, supaya bisa dilanjutkan besok kalau kuota habis."""
-    prompts = [f"title: {title} | text: {text}" for text in texts]
+def prompt(title: str, text: str) -> str:
+    return f"title: {title} | text: {text}"
+
+
+def embedding_key(text: str) -> str:
     # Tanpa CONFIG: teks yang sama tidak perlu memakai kuota lagi saat cara bacanya berubah.
-    model = f"{search.MODEL}/{search.DIMENSIONS}"
-    keys = [hashlib.sha256(f"{model}\0{prompt}".encode()).hexdigest() for prompt in prompts]
+    return hashlib.sha256(f"{search.MODEL}/{search.DIMENSIONS}\0{text}".encode()).hexdigest()
+
+
+def embed_saved(prompts: list[str], progress: Progress) -> list[list[float]]:
+    """Embed bertahap dan simpan tiap tahap, supaya bisa dilanjutkan besok kalau kuota habis."""
+    keys = [embedding_key(text) for text in prompts]
     database = sqlite3.connect(cache_dir() / "embeddings.sqlite")
     try:
         database.execute("create table if not exists embedding (key text primary key, vector blob)")
@@ -181,7 +187,7 @@ def embed_chunks(title: str, texts: list[str], progress: Progress) -> list[list[
         for start in range(0, len(missing), BATCH):
             batch = missing[start : start + BATCH]
             progress("Membuat embedding", len(known), len(keys))
-            vectors = search.embed([prompt for _, prompt in batch])
+            vectors = search.embed([text for _, text in batch])
             for (key, _), vector in zip(batch, vectors, strict=True):
                 known[key] = vector
                 database.execute("insert into embedding values (?, ?)", [key, array("f", vector).tobytes()])
@@ -207,7 +213,7 @@ def stored_versions(table) -> dict[str, tuple[str, str]]:
 def index_file(table, name: str, path: Path, sha: str, progress: Progress) -> int:
     """Baca, potong, embed, lalu ganti semua potongan lama file ini."""
     chunks = split(path, sha, progress)
-    vectors = embed_chunks(path.stem, [chunk["text"] for chunk in chunks], progress)
+    vectors = embed_saved([prompt(path.stem, chunk["text"]) for chunk in chunks], progress)
     rows = [
         {"id": f"{name}#{i}", "file": name, "sha": sha, "config": CONFIG, "vector": vector, **chunk}
         for i, (chunk, vector) in enumerate(zip(chunks, vectors, strict=True))
