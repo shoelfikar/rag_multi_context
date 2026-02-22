@@ -7,6 +7,7 @@ Pakai: uv run --env-file .env python -m eval.run <kuota> <potongan> [<potongan> 
 import json
 import sqlite3
 import sys
+import time
 from dataclasses import replace
 from functools import cache
 
@@ -146,6 +147,7 @@ def nearest(question: dict, cut: str, vector: np.ndarray, matrix: np.ndarray) ->
 
 def main() -> None:
     quota, cuts = int(sys.argv[1]), sys.argv[2:]
+    search.free_again = time.time() + 86400  # lewat OpenRouter: kuota gratis hanya untuk server
     topics = library.topics()
     questions = [question for topic in topics for question in practice_questions(topic)]
     asked = [FULL.query.format(text=q["question"]) for q in questions]

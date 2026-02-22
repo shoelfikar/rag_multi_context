@@ -38,6 +38,7 @@ MAX_TOKENS = 512
 # PDF dibaca bertahap: memori terbatas, dan yang terputus lanjut dari tahap terakhir.
 PIECE = 50
 BATCH = 20
+PAID = "Membuat embedding lewat OpenRouter (berbayar)"
 READER = "docling-tesseract-eng-fast"
 
 
@@ -174,12 +175,13 @@ def embed_saved(prompts: list[str], model: search.Model, progress: Progress) -> 
         missing = list({k: p for k, p in zip(keys, prompts) if k not in known}.items())
         for start in range(0, len(missing), BATCH):
             batch = missing[start : start + BATCH]
-            progress("Membuat embedding", len(known), len(keys))
+            progress(PAID if search.paying(model) else "Membuat embedding", len(known), len(keys))
             vectors = search.embed([text for _, text in batch], model)
             for (key, _), vector in zip(batch, vectors, strict=True):
                 known[key] = vector
                 database.execute("insert into embedding values (?, ?)", [key, array("f", vector).tobytes()])
             database.commit()
+            progress(PAID if search.paying(model) else "Membuat embedding", len(known), len(keys))
     finally:
         database.close()
     return [known[key] for key in keys]

@@ -66,6 +66,7 @@ def ask(question: dict) -> dict:
 
 
 def main() -> None:
+    search.free_again = time.time() + 86400  # lewat OpenRouter: kuota gratis hanya untuk server
     questions = [json.loads(line) for line in QUESTIONS.open()]
     questions = [question for question in questions if question["split"] == "latihan"]
     embed = functools.cache(lambda text, model: search_embed([text], model)[0])

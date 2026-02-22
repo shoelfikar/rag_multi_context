@@ -7,8 +7,6 @@ import time
 
 from rag import ingest, library, search
 
-QUOTA_WAIT = 15 * 60
-
 
 def run_next(paused: dict[str, float]) -> bool:
     """Proses satu file. False kalau tidak ada yang bisa diproses sekarang.
@@ -22,19 +20,24 @@ def run_next(paused: dict[str, float]) -> bool:
         return False
     number = job["id"]
 
+    paid = False
+
     def progress(stage: str, done: int, total: int) -> None:
+        nonlocal paid
+        paid = paid or stage == ingest.PAID
         library.update(number, detail=stage, done=done, total=total)
 
     try:
         count = ingest.ingest_file(job["topic"], job["file"], progress)
     except search.MustWait as error:
         print(error, flush=True)
-        paused[error.service] = time.time() + QUOTA_WAIT
+        paused[error.service] = time.time() + min(error.seconds, search.MustWait.seconds)
         library.update(number, state="queued", detail=error.waiting, attempts=0)
     except Exception as error:  # satu file rusak tidak boleh menghentikan file berikutnya
         library.update(number, state="failed", detail=ingest.reason(error))
     else:
-        library.update(number, state="done", detail=f"{count} potongan")
+        note = ", dilanjutkan lewat OpenRouter (berbayar)" if paid else ""
+        library.update(number, state="done", detail=f"{count} potongan{note}")
     return True
 
 

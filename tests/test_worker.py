@@ -67,6 +67,28 @@ def test_quota_keeps_the_file_queued(write, monkeypatch):
     assert worker.run_next({}) and state()["a.md"][0] == "done"
 
 
+def test_paid_part_of_an_upload_is_shown_and_nothing_is_sent_twice(write, monkeypatch):
+    upload(write, "a.md", "\n\n".join(f"# Bab {i}\n\nIsi {i}." for i in range(5)))
+    monkeypatch.setattr(ingest, "BATCH", 2)
+    real, sent, shown = search.embed, [], []
+
+    def quota_ends_after_one_batch(texts, model):
+        if sent:
+            monkeypatch.setattr(search, "free_again", float("inf"))
+        sent.extend(texts)
+        return real(texts, model)
+
+    save = library.update
+    monkeypatch.setattr(search, "embed", quota_ends_after_one_batch)
+    monkeypatch.setattr(
+        library, "update", lambda job, **new: shown.append((new["detail"], new.get("done"))) or save(job, **new)
+    )
+    assert worker.run_next({})
+    assert state()["a.md"] == ("done", "5 potongan, dilanjutkan lewat OpenRouter (berbayar)")
+    assert ("Membuat embedding", 2) in shown and (ingest.PAID, 4) in shown and (ingest.PAID, 5) in shown
+    assert len(sent) == len(set(sent)) == len(rows()) == 5
+
+
 def test_waiting_for_one_service_does_not_stop_the_other(write, monkeypatch):
     other = search.Model("model-lain", 8, "{text}", "{title} {text}", "penyedia")
     library.create_topic("mahal", other)

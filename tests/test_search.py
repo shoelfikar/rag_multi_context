@@ -223,3 +223,110 @@ def test_saved_embeddings_are_kept_apart():
     base = ingest.embedding_key("teks", ROUTED)
     for change in ({"name": "x"}, {"dimensions": 3}, {"provider": "lain"}):
         assert ingest.embedding_key("teks", replace(ROUTED, **change)) != base
+
+
+# --- Kuota gratis Gemini habis ---
+
+
+def quota_error(delay):
+    """Jawaban asli Google saat batas harian habis, direkam 24 Desember 2026. Hanya waktu tunggunya diganti."""
+    detail = {
+        "error": {
+            "code": 429,
+            "message": "You exceeded your current quota, please check your plan and billing details.",
+            "status": "RESOURCE_EXHAUSTED",
+            "details": [
+                {"@type": "type.googleapis.com/google.rpc.Help", "links": []},
+                {
+                    "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                    "violations": [
+                        {
+                            "quotaMetric": "generativelanguage.googleapis.com/embed_content_free_tier_requests",
+                            "quotaId": "EmbedContentRequestsPerDayPerProjectPerModel-FreeTier",
+                            "quotaValue": "1000",
+                        }
+                    ],
+                },
+                {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": delay},
+            ],
+        }
+    }
+    return search.errors.ClientError(429, detail)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Jam tiruan, mulai pukul 09.41.59 WIB saat error di atas direkam."""
+    now = SimpleNamespace(time=1_798_080_119.0, slept=[])
+
+    def sleep(seconds):
+        now.slept.append(seconds)
+        now.time += seconds
+
+    monkeypatch.setattr(search.time, "time", lambda: now.time)
+    monkeypatch.setattr(search.time, "sleep", sleep)
+    return now
+
+
+@pytest.fixture
+def gemini(monkeypatch):
+    """Gemini langsung yang menjawab dari `replies`; kalau kosong, selalu berhasil."""
+    replies = []
+
+    def answer(contents):
+        if replies:
+            raise replies.pop(0)
+        return [[1.0] * 768] * len(contents)
+
+    return SimpleNamespace(replies=replies, calls=fake_client(monkeypatch, answer))
+
+
+def paid_reply():
+    return vectors((0, [2.0] * 768))
+
+
+def test_daily_quota_continues_through_openrouter_until_it_reopens(gemini, openrouter, clock):
+    gemini.replies.append(quota_error("19081s"))
+    openrouter.replies += [paid_reply(), paid_reply()]
+    assert search.embed(["a"], search.GEMINI) == [[2.0] * 768]
+    assert search.paying(search.GEMINI) and not search.paying(ROUTED)
+    # Sesudah itu Gemini tidak ditanya lagi, dan modelnya tetap sama.
+    assert search.embed(["b"], search.GEMINI, attempts=2) == [[2.0] * 768]
+    assert len(gemini.calls) == 1 and clock.slept == []
+    for _, request in openrouter.requests:
+        assert request["model"] == "google/gemini-embedding-2" and request["dimensions"] == 768
+        assert request["provider"] == {"only": ["google-vertex"], "allow_fallbacks": False, "zdr": True}
+
+    clock.time += 19081
+    assert search.embed(["c"], search.GEMINI) == [[1.0] * 768]
+    assert not search.paying(search.GEMINI) and len(openrouter.requests) == 2
+
+
+def test_short_limit_is_waited_out_by_uploads_but_not_by_questions(gemini, openrouter, clock):
+    gemini.replies.append(quota_error("37s"))
+    assert search.embed(["a"], search.GEMINI) == [[1.0] * 768]
+    assert clock.slept == [37] and openrouter.requests == []
+
+    gemini.replies.append(quota_error("37s"))
+    openrouter.replies.append(paid_reply())
+    assert search.embed(["a"], search.GEMINI, attempts=2) == [[2.0] * 768]
+    assert clock.slept == [37]
+
+
+@pytest.mark.parametrize(
+    ("reply", "reason"),
+    [
+        (error(402), "saldo OpenRouter habis"),
+        (None, "key OpenRouter belum diisi"),
+    ],
+)
+def test_both_paths_closed_says_why_and_until_when(gemini, openrouter, clock, monkeypatch, reply, reason):
+    gemini.replies.append(quota_error("19081s"))
+    if reply:
+        openrouter.replies.append(reply)
+    else:
+        monkeypatch.delenv("OPENROUTER_API_KEY")
+    with pytest.raises(search.QuotaExceeded) as closed:
+        search.embed(["a"], search.GEMINI)
+    assert closed.value.waiting == f"Kuota Gemini habis sampai pukul 15.00 WIB, dan {reason}"
+    assert reason in closed.value.message and closed.value.seconds == 19081
