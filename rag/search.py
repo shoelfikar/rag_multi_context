@@ -45,7 +45,7 @@ MODELS = {
         1024,
         "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:{text}",
         "{title}\n{text}",
-        "nebius/bf16",
+        "primeintellect/bf16",
     ),
     "openai": Model("openai/text-embedding-3-small", 1024, "{text}", "{title}\n{text}", "azure"),
     "gemini": GEMINI,

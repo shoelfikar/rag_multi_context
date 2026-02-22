@@ -103,13 +103,38 @@ menurun di dokumen sendiri. Qwen memenuhi yang pertama, tetapi menemukan dua soa
   3.072 dimensi), tetapi hanya menerima satu teks per permintaan.
 - Pencarian 1.024 dimensi di Pi 4 butuh 80 ms pada 10.000 potongan (768: 65 ms), indeksnya 41 MB.
 
-Ambang "tidak ditemukan", dari 19 soal yang jawabannya ada di indeks dan 5 soal tanpa jawaban:
+### Ambang "tidak ditemukan"
 
-| | Gemini (0,30) | Qwen (0,42) | OpenAI (0,55) |
+Ambang awal dari soal latihan (Qwen 0,42; OpenAI 0,55) terlalu ketat: pertanyaan Inggris ke dokumen
+Indonesia ditolak padahal jawabannya ada. Soal latihan tidak punya arah itu, jadi jarak dokumen yang
+benar diukur lagi di Belebele, 300 soal per arah (persentil ke-95):
+
+| Pertanyaan → dokumen | Gemini | Qwen | OpenAI |
 |---|---:|---:|---:|
-| Jarak terjauh, soal berjawaban | 0,265 | 0,361 | 0,539 |
-| Jarak terdekat, soal tanpa jawaban | 0,323 | 0,490 | 0,510 |
-| Salah tolak | 0 dari 19 | 0 dari 19 | 0 dari 19 |
-| Salah temu | 0 dari 5 | 0 dari 5 | 1 dari 5 |
+| Indonesia → Indonesia | 0,318 | 0,447 | 0,639 |
+| Indonesia → Inggris | 0,342 | 0,508 | 0,830 |
+| Inggris → Indonesia | 0,337 | 0,543 | 0,750 |
+| Inggris → Inggris | 0,330 | 0,438 | 0,671 |
+| **Ambang yang dipakai** | 0,30 | **0,55** | **0,83** |
 
-Ambang ini sementara: diukur di soal yang sama dengan yang dipakai memilihnya, dan jumlahnya sedikit.
+Ambang yang longgar meloloskan sebagian soal tanpa jawaban ke model chat, yang lalu menolaknya sendiri.
+Hasil 25 soal latihan lewat chat (`python -m eval.chat`) dengan ambang baru:
+
+| | Qwen | OpenAI |
+|---|---:|---:|
+| Tanpa jawaban, diberi label | 5 dari 5 | 5 dari 5 |
+| Dikutip dengan benar, dari yang ditemukan | 16 dari 17 | 16 dari 17 |
+| Kutipan di luar hasil pencarian | 0 | 0 |
+
+Ambang Gemini belum diubah, walaupun 0,30 juga di bawah persentil ke-95 di semua arah.
+
+### Penyedia Qwen
+
+Nebius lambat pada 24 Desember 2026, dari Pi maupun Mac. PrimeIntellect memakai presisi yang sama (bf16),
+harganya sama, dan juga tidak menyimpan data. Vektornya hampir identik (kemiripan 0,9999), dan semua nDCG,
+MRR, serta jumlah soal ditemukan di atas tidak berubah saat diuji ulang.
+
+| 30 pertanyaan | Median | Terlama |
+|---|---:|---:|
+| Nebius | 7,6 detik | 13,4 detik |
+| PrimeIntellect | 1,0 detik | 2,1 detik |

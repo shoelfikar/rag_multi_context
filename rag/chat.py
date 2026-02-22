@@ -10,11 +10,12 @@ from rag import search
 
 MODEL = os.environ.get("CHAT_MODEL") or "gemini-3.1-flash-lite"
 # Jarak antarmodel tidak sebanding, jadi tiap model punya ambangnya sendiri.
-# shortcut: angka sementara dari 25 soal latihan, ganti setelah ambang diukur di indeks penuh.
+# shortcut: angka sementara dari soal latihan dan Belebele, ganti setelah ambang diukur di indeks penuh.
+# Qwen dan OpenAI sengaja longgar: jarak antarbahasa jauh lebih besar, dan prompt menyaring sisanya.
 MAX_DISTANCE = {
     "gemini-embedding-2": 0.30,
-    "qwen/qwen3-embedding-8b": 0.42,
-    "openai/text-embedding-3-small": 0.55,
+    "qwen/qwen3-embedding-8b": 0.55,
+    "openai/text-embedding-3-small": 0.83,
 }
 NOT_FOUND = "TIDAK_ADA"
 
