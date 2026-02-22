@@ -74,3 +74,42 @@ embedding 3072 dimensi yang dinormalkan (diuji pada 5 potongan), jadi keduanya c
 `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`, reranker multibahasa kecil, di Raspberry Pi 4 dengan 2 core.
 Menilai 20 potongan untuk satu pertanyaan makan 11,0 detik (150 token) sampai 25,1 detik (340 token), dengan
 memori puncak 1.267 MB. Batasnya 5 detik, dan container web hanya punya 512 MB. **Dicoret.**
+
+## Model embedding dari OpenRouter (24 Desember 2026)
+
+Dijalankan dengan `python -m eval.bench`. Semua model memakai 1.024 dimensi dan satu penyedia yang tidak
+menyimpan data. Selisih dengan Gemini adalah rentang 95% per soal (paired bootstrap, dikoreksi untuk dua
+model). Aturan menangnya ditulis sebelum pengujian. Biaya seluruh uji sekitar $0,45.
+
+| nDCG@10 pada soal umum | Gemini Embedding 2 | Qwen3 Embedding 8B | OpenAI 3 small |
+|---|---:|---:|---:|
+| Belebele Indonesia→Inggris, 900 soal | 0,965 | **0,988** (+0,014 sampai +0,034) | 0,858 (−0,127 sampai −0,088) |
+| Belebele Indonesia→Indonesia, 900 soal | 0,968 | **0,989** (+0,013 sampai +0,031) | 0,894 (−0,090 sampai −0,058) |
+| MIRACL Indonesia, 960 soal, 7.601 dokumen | 0,786 | **0,798** (+0,001 sampai +0,023) | 0,718 (−0,083 sampai −0,053) |
+
+| 20 soal latihan dari dokumen sendiri | Gemini Embedding 2 | Qwen3 Embedding 8B | OpenAI 3 small |
+|---|---:|---:|---:|
+| Ditemukan di 5 teratas | **19** | 17 | 17 |
+| MRR | **0,925** | 0,842 | 0,704 |
+| Indonesia→Inggris | 10 dari 10 | 9 dari 10 | 9 dari 10 |
+
+**Tidak ada model yang terbukti lebih akurat dari Gemini.** Syaratnya unggul di soal umum dan tidak
+menurun di dokumen sendiri. Qwen memenuhi yang pertama, tetapi menemukan dua soal lebih sedikit.
+
+- Kedua soal yang meleset dari Qwen (`id-en-15`, `id-id-05`) ada di peringkat 6. Dengan 20 soal, selisih
+  dua bisa saja kebetulan. Belebele dan MIRACL mungkin juga pernah dilihat model saat dilatih.
+- `id-id-03` meleset di semua model karena jawabannya ada di SDSN, yang belum ikut diuji.
+- `gemini-embedding-2` lewat Vertex sama persis dengan Gemini langsung (20 potongan; 768, 1.024, dan
+  3.072 dimensi), tetapi hanya menerima satu teks per permintaan.
+- Pencarian 1.024 dimensi di Pi 4 butuh 80 ms pada 10.000 potongan (768: 65 ms), indeksnya 41 MB.
+
+Ambang "tidak ditemukan", dari 19 soal yang jawabannya ada di indeks dan 5 soal tanpa jawaban:
+
+| | Gemini (0,30) | Qwen (0,42) | OpenAI (0,55) |
+|---|---:|---:|---:|
+| Jarak terjauh, soal berjawaban | 0,265 | 0,361 | 0,539 |
+| Jarak terdekat, soal tanpa jawaban | 0,323 | 0,490 | 0,510 |
+| Salah tolak | 0 dari 19 | 0 dari 19 | 0 dari 19 |
+| Salah temu | 0 dari 5 | 0 dari 5 | 1 dari 5 |
+
+Ambang ini sementara: diukur di soal yang sama dengan yang dipakai memilihnya, dan jumlahnya sedikit.

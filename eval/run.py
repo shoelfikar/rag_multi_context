@@ -131,6 +131,12 @@ def chunks(cut: str, topic: str) -> list[dict]:
     return [{"file": name, "title": path.stem} | c for name, path in paths.items() for c in CUTS[cut](path)]
 
 
+def practice_questions(topic: str) -> list[dict]:
+    """Soal latihan yang punya jawaban di topik ini. Soal ujian tidak pernah dibuka di sini."""
+    questions = [json.loads(line) for line in QUESTIONS.open()]
+    return [q for q in questions if q["split"] == "latihan" and q["type"] != "none" and q["topic"] == topic]
+
+
 def nearest(question: dict, cut: str, vector: np.ndarray, matrix: np.ndarray) -> list[dict]:
     """Potongan terdekat, tanpa terjemahannya, supaya soal lintas bahasa benar-benar lintas bahasa."""
     rows, distances = chunks(cut, question["topic"]), 1 - matrix @ vector
@@ -140,9 +146,8 @@ def nearest(question: dict, cut: str, vector: np.ndarray, matrix: np.ndarray) ->
 
 def main() -> None:
     quota, cuts = int(sys.argv[1]), sys.argv[2:]
-    questions = [json.loads(line) for line in QUESTIONS.open()]
-    questions = [q for q in questions if q["split"] == "latihan" and q["type"] != "none"]
-    topics = sorted({q["topic"] for q in questions})
+    topics = library.topics()
+    questions = [question for topic in topics for question in practice_questions(topic)]
     asked = [FULL.query.format(text=q["question"]) for q in questions]
     prompts = {
         (c, t): [FULL.document.format(title=x["title"], text=x["text"]) for x in chunks(c, t)]

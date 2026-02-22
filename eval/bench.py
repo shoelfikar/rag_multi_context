@@ -1,4 +1,4 @@
-"""Bandingkan model embedding dengan Gemini pada soal dari luar proyek: nDCG@10 per soal.
+"""Bandingkan model embedding dengan Gemini: nDCG@10 pada soal umum, lalu soal latihan sendiri.
 
 Pakai: uv run --env-file .env python -m eval.bench <batas dolar> [<model> ...]
 Batas 0 hanya menghitung biayanya. Embedding tersimpan di data/bench, jadi bisa dilanjutkan.
@@ -8,28 +8,27 @@ import json
 import math
 import os
 import sys
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pyarrow.parquet as parquet
 from huggingface_hub import hf_hub_download
 
+from eval import run
 from rag import ingest, search
 
 TOP = 10
 # Ukuran yang sama untuk semua model, supaya ukuran indeks dan waktu cari di homelab juga sama.
 SIZE = 1024
 BASE = "gemini"
-QWEN = "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:{text}"
-PLAIN = ("{text}", "{title}\n{text}")
 MODELS = {  # model dan harganya dalam dolar per 1 juta token, 23 Desember 2026
     BASE: (
         search.Model("google/gemini-embedding-2", SIZE, search.GEMINI.query, search.GEMINI.document, "google-vertex"),
         0.20,
     ),
-    "qwen": (search.Model("qwen/qwen3-embedding-8b", SIZE, QWEN, PLAIN[1], "nebius/bf16"), 0.01),
-    "openai": (search.Model("openai/text-embedding-3-large", SIZE, *PLAIN, "azure"), 0.13),
-    "perplexity": (search.Model("perplexity/pplx-embed-v1-4b", SIZE, *PLAIN, "perplexity/int8"), 0.03),
-    "bge": (search.Model("baai/bge-m3", SIZE, *PLAIN, "deepinfra/fp32"), 0.01),
+    "qwen": (search.MODELS["qwen"], 0.01),
+    "openai": (search.MODELS["openai"], 0.02),
 }
 
 # Satu set soal: pertanyaan, dokumen (judul, isi), dan dokumen yang benar per pertanyaan.
@@ -111,19 +110,41 @@ def prompts(model: search.Model, task: Task) -> tuple[list[str], list[str]]:
     return [model.query.format(text=text) for text in questions.values()], documents
 
 
-def scores(model: search.Model, task: Task) -> np.ndarray:
-    questions, corpus, relevant = task
-    asked, documents = (
+def embedded(model: search.Model, task: Task) -> Iterator[np.ndarray]:
+    matrices = (
         np.array(ingest.embed_saved(texts, model, lambda *_: None), dtype=np.float32)
         for texts in prompts(model, task)
     )
-    asked, documents = (m / np.linalg.norm(m, axis=1, keepdims=True) for m in (asked, documents))
+    return (matrix / np.linalg.norm(matrix, axis=1, keepdims=True) for matrix in matrices)
+
+
+def scores(model: search.Model, task: Task) -> np.ndarray:
+    questions, corpus, relevant = task
+    asked, documents = embedded(model, task)
     names, order = list(corpus), np.argsort(-asked @ documents.T, axis=1, kind="stable")[:, :TOP]
     return np.array([ndcg([names[i] for i in row], relevant[q]) for q, row in zip(questions, order)])
 
 
+def practice(model: search.Model, own: dict[str, Task]) -> dict:
+    """Skor soal latihan. Jumlahnya sedikit, jadi hanya untuk melihat apakah ada penurunan."""
+    ranks = []
+    for topic, task in own.items():
+        asked, documents = embedded(model, task)
+        for question, vector in zip(run.practice_questions(topic), asked, strict=True):
+            hits = run.nearest(question, "struktur", vector, documents)
+            ranks.append((question["type"], run.rank(question, hits)))
+    return run.score(ranks)
+
+
+def own_documents(topic: str) -> Task:
+    questions = {question["id"]: question["question"] for question in run.practice_questions(topic)}
+    rows = run.chunks("struktur", topic)
+    return questions, {str(i): (row["title"], row["text"]) for i, row in enumerate(rows)}, {}
+
+
 def main() -> None:
     limit, chosen = float(sys.argv[1]), [BASE, *(name for name in sys.argv[2:] or MODELS if name != BASE)]
+    own = {topic: own_documents(topic) for topic in ("imigrasi", "perpajakan")}
     # Terpisah dari indeks asli, supaya tidak ikut tersalin ke server.
     os.environ["DATA_DIR"] = "data/bench"
     ingest.BATCH = 100
@@ -135,7 +156,7 @@ def main() -> None:
     tokenizer, total = ingest.chunker().tokenizer.get_tokenizer(), 0.0
     for name in chosen:
         model, price = MODELS[name]
-        texts = {text for task in tasks.values() for part in prompts(model, task) for text in part}
+        texts = {text for task in (*tasks.values(), *own.values()) for part in prompts(model, task) for text in part}
         # Perkiraan: tiap model menghitung token dengan caranya sendiri.
         tokens = sum(len(ids) for ids in tokenizer(list(texts), truncation=False)["input_ids"])
         total += tokens * price / 1e6
@@ -144,15 +165,25 @@ def main() -> None:
     if total > limit:
         raise SystemExit(f"Berhenti: melewati batas ${limit:.2f}")
 
+    def measure(name: str) -> tuple[dict[str, np.ndarray], dict]:
+        model = MODELS[name][0]
+        return {task: scores(model, tasks[task]) for task in tasks}, practice(model, own)
+
     try:
-        results = {name: {t: scores(MODELS[name][0], task) for t, task in tasks.items()} for name in chosen}
+        with ThreadPoolExecutor() as pool:
+            measured = dict(zip(chosen, pool.map(measure, chosen)))
     except search.ServiceError as error:
         raise SystemExit(f"Berhenti, yang sudah jadi tersimpan. {error}") from error
+    results = {name: public for name, (public, _) in measured.items()}
     for task in tasks:
         print(f"\n{task}\n  {BASE:<11} nDCG@10 {results[BASE][task].mean():.3f}")
         for name in chosen[1:]:
             low, high = interval(results[name][task] - results[BASE][task], len(chosen) - 1)
             print(f"  {name:<11} nDCG@10 {results[name][task].mean():.3f}  selisih {low:+.3f} sampai {high:+.3f}")
+    print("\nSoal latihan, potongan struktur")
+    for name, (_, own_score) in measured.items():
+        parts = [f"{kind} {s['found']}/{s['total']}" for kind, s in own_score.items()]
+        print(f"  {name:<11} MRR {own_score['semua']['mrr']:.3f}  ditemukan {', '.join(parts)}")
 
 
 if __name__ == "__main__":
