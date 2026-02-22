@@ -28,7 +28,7 @@ flowchart LR
 | Part | Built with |
 |---|---|
 | Reading documents | [Docling](https://github.com/docling-project/docling), Tesseract OCR |
-| Embeddings | `gemini-embedding-2`, 768 dimensions |
+| Embeddings | Chosen per topic: Qwen3 Embedding 8B or OpenAI text-embedding-3-small through [OpenRouter](https://openrouter.ai/), or `gemini-embedding-2` on the free Gemini API |
 | Storage | [LanceDB](https://github.com/lancedb/lancedb), and SQLite for the upload queue |
 | Answers | `gemini-3.1-flash-lite` (change it with `CHAT_MODEL` in `.env`) |
 | Backend | Python, Starlette |
@@ -37,7 +37,7 @@ flowchart LR
 ## Before you start
 
 > [!WARNING]
-> Document text and questions are sent to the Gemini API. On the free tier, [Google may use that content](https://ai.google.dev/gemini-api/terms) to improve its products, so do not upload private or confidential documents.
+> Questions and the matching passages are sent to the Gemini API, whichever embedding model a topic uses. On the free tier, [Google may use that content](https://ai.google.dev/gemini-api/terms) to improve its products, so do not upload private or confidential documents.
 
 You need:
 
@@ -45,6 +45,7 @@ You need:
 - Node.js
 - Tesseract with the `eng` language data, which also reads Indonesian. `tesseract --list-langs` should show it.
 - A [Gemini API key](https://aistudio.google.com/apikey)
+- Optional: an [OpenRouter API key](https://openrouter.ai/settings/keys) with credit, for the Qwen3 and OpenAI embedding models. Requests go only to providers that do not store data.
 
 ## Run it locally
 
@@ -74,6 +75,7 @@ You need:
 
    ```ini
    GEMINI_API_KEY=your-key
+   OPENROUTER_API_KEY=your-key-or-empty
    DOCUMENTS_DIR=documents
    WEB_ORIGIN=https://localhost:8443
    WEB_PASSWORD_HASH=the-hash-from-step-3
@@ -101,7 +103,7 @@ Put files in `documents/<topic>/`, then run:
 uv run --env-file .env python -m rag.ingest <topic>
 ```
 
-Running it again only processes files that changed, and removes deleted files from the index.
+Running it again only processes files that changed, and removes deleted files from the index. A new topic made this way uses the Gemini embedding model. To use another one, create the topic in the web interface first.
 
 ## Deploy with Docker
 
@@ -123,9 +125,10 @@ The app is designed for one user on a trusted network. Do not expose it to the i
 
 ## Limits
 
-- The free Gemini tier used here allows 1,000 embeddings per day. Every chunk and every question uses one. When the quota runs out, uploads wait and continue by themselves.
+- The free Gemini tier used here allows 1,000 embeddings per day. Every chunk and every question in a topic that uses the Gemini embedding model takes one. When the quota or the OpenRouter credit runs out, uploads wait and continue by themselves.
 - A Raspberry Pi 4 needs roughly 30 to 60 seconds per PDF page. Index large collections on a faster machine.
 - Chat history is not saved, and sessions end when the server restarts.
+- The embedding model of a topic cannot be changed after the topic is created.
 - Topics and documents cannot be deleted from the web interface yet.
 
 ## Tests
@@ -134,7 +137,7 @@ The app is designed for one user on a trusted network. Do not expose it to the i
 uv run pytest
 ```
 
-The browser tests start their own server with a fake Gemini, so they need no API key. They cover the full upload-to-answer flow and 28 screen states, including accessibility and content security policy checks. Point `E2E_BROWSER` to an installed Chromium-based browser:
+The browser tests start their own server with a fake Gemini, so they need no API key. They cover the full upload-to-answer flow and 30 screen states, including accessibility and content security policy checks. Point `E2E_BROWSER` to an installed Chromium-based browser:
 
 ```bash
 cd web

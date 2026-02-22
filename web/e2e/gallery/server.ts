@@ -41,10 +41,10 @@ export function serve(state: State, pause: number) {
       return signedOut ? failure([401, "Silakan masuk dulu"]) : json(200, { topics: structuredClone(topics) });
     }
     if (path === "topics") {
-      const { name } = JSON.parse(String(init!.body));
+      const { name, model } = JSON.parse(String(init!.body));
       if (state.create) return failure(state.create);
       if (topics.some((topic) => topic.name === name)) return failure([409, `Topik '${name}' sudah ada`]);
-      topics.push({ name, documents: [] });
+      topics.push({ name, model, documents: [] });
       topics.sort((a, b) => a.name.localeCompare(b.name));
       return json(201, { name });
     }

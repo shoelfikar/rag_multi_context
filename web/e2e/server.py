@@ -34,8 +34,13 @@ def fake_generate(system, messages):
         yield messages[-1][1]
 
 
-search.embed, chat.generate, chat.MAX_DISTANCE = fake_embed, fake_generate, 2
+search.embed, chat.generate, chat.MAX_DISTANCE = (
+    fake_embed,
+    fake_generate,
+    dict.fromkeys(chat.MAX_DISTANCE, 2),
+)
 os.environ |= {
+    "OPENROUTER_API_KEY": "palsu",
     "DATA_DIR": str(folder / "data"),
     "DOCUMENTS_DIR": str(folder / "documents"),
     "WEB_PASSWORD_HASH": web.hash_password(os.environ["E2E_PASSWORD"]),

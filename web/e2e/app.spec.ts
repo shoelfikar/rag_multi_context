@@ -58,7 +58,7 @@ async function signIn(page: Page) {
   await expect(topics.or(page.getByRole("button", { name: "Buka daftar topik" }))).toBeVisible();
 }
 
-async function createTopic(page: Page, name: string) {
+async function createTopic(page: Page, name: string, model: string) {
   const menu = page.getByRole("button", { name: "Buka daftar topik" });
   if (await menu.isVisible()) {
     await tabTo(page, "Buka daftar topik");
@@ -69,6 +69,10 @@ async function createTopic(page: Page, name: string) {
   await expect(page.getByRole("dialog", { name: "Topik baru" })).toBeVisible();
   await tabTo(page, "Nama topik", "textbox");
   await page.keyboard.type(name);
+  await page.keyboard.press("Tab");
+  const choice = page.getByRole("radio", { name: new RegExp(`^${model}`) });
+  for (let i = 0; i < 3 && !(await choice.isChecked()); i++) await page.keyboard.press("ArrowDown");
+  await expect(choice).toBeChecked();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name, level: 2 })).toBeVisible();
 }
@@ -105,9 +109,10 @@ test("dari topik baru sampai jawaban bersumber, tanpa mouse", async ({ page }, i
   await signIn(page);
   problems.length = 0; // 401 sebelum masuk memang tercatat di konsol.
 
-  await createTopic(page, filled);
+  await createTopic(page, filled, "Qwen3 8B");
   await accessible(page);
   await uploadFile(page, filled, "kunci.pdf", "application/pdf", pdf());
+  await expect(page.getByRole("region", { name: `Topik ${filled}` })).toContainText("Model pencarian: Qwen3 8B");
   const row = documentRow(page, filled, "kunci.pdf");
   await expect(row).toContainText("Siap ditanya", { timeout: 10 * 60_000 });
   await accessible(page);
@@ -136,7 +141,7 @@ test("dari topik baru sampai jawaban bersumber, tanpa mouse", async ({ page }, i
   await expect(answer.getByRole("button", { name: "Buka sumber 1" }).first()).toBeFocused();
 
   // Topik lain tidak pernah melihat kalimat itu.
-  await createTopic(page, other);
+  await createTopic(page, other, "OpenAI 3 small");
   await uploadFile(page, other, "lain.md", "text/markdown", Buffer.from("# Kebun\n\nMawar disiram setiap pagi."));
   await expect(documentRow(page, other, "lain.md")).toContainText("Siap ditanya", {
     timeout: 5 * 60_000,
@@ -158,7 +163,7 @@ test("dari topik baru sampai jawaban bersumber, tanpa mouse", async ({ page }, i
 test("file rusak menampilkan alasannya", async ({ page }, info) => {
   const topic = `uji-c-${info.project.name}-${Date.now().toString(36)}`;
   await signIn(page);
-  await createTopic(page, topic);
+  await createTopic(page, topic, "Gemini");
   await uploadFile(page, topic, "palsu.pdf", "application/pdf", Buffer.from("bukan pdf"));
   await expect(page.getByRole("alert").filter({ hasText: "palsu.pdf" })).toContainText(
     "Isi file tidak sesuai dengan jenisnya",

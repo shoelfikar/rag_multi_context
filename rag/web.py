@@ -131,13 +131,22 @@ def list_topics(request: Request) -> Response:
     topics = []
     for name in library.topics():
         if library.TOPIC_NAME.fullmatch(name):
-            topics.append({"name": name, "documents": library.documents(name)})
+            used = search.topic_model(name)
+            same = (key for key, m in search.MODELS.items() if (m.name, m.service) == (used.name, used.service))
+            topics.append(
+                {"name": name, "model": next(same, used.name), "documents": library.documents(name)}
+            )
     return JSONResponse({"topics": topics})
 
 
 async def create_topic(request: Request) -> Response:
-    name = (await body(request)).get("name")
-    library.create_topic(name if isinstance(name, str) else "")
+    data = await body(request)
+    name, model = data.get("name"), data.get("model")
+    if not isinstance(model, str) or model not in search.MODELS:
+        raise ValueError(f"Pilih model embedding: {', '.join(search.MODELS)}")
+    if search.MODELS[model].provider and not os.environ.get("OPENROUTER_API_KEY"):
+        raise ValueError("Model ini belum bisa dipakai: OPENROUTER_API_KEY belum diisi di server")
+    library.create_topic(name if isinstance(name, str) else "", search.MODELS[model])
     return JSONResponse({"name": name}, 201)
 
 

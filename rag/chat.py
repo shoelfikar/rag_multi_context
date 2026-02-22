@@ -9,8 +9,13 @@ from google.genai import types
 from rag import search
 
 MODEL = os.environ.get("CHAT_MODEL") or "gemini-3.1-flash-lite"
-# shortcut: angka sementara dari 5 soal tanpa jawaban, ganti setelah task ambang selesai.
-MAX_DISTANCE = 0.30
+# Jarak antarmodel tidak sebanding, jadi tiap model punya ambangnya sendiri.
+# shortcut: angka sementara dari 25 soal latihan, ganti setelah ambang diukur di indeks penuh.
+MAX_DISTANCE = {
+    "gemini-embedding-2": 0.30,
+    "qwen/qwen3-embedding-8b": 0.42,
+    "openai/text-embedding-3-small": 0.55,
+}
 NOT_FOUND = "TIDAK_ADA"
 
 GROUNDED = f"""Jawab pertanyaan hanya berdasarkan potongan dokumen yang diberikan.
@@ -70,7 +75,8 @@ def answer(topic: str, question: str, history: list[tuple[str, str]]) -> Iterato
     if history:
         question = "".join(generate(STANDALONE, [*turns, ("user", question)])).strip() or question
 
-    hits = [hit for hit in search.search(topic, question) if hit["distance"] <= MAX_DISTANCE]
+    limit = MAX_DISTANCE[search.topic_model(topic).name]
+    hits = [hit for hit in search.search(topic, question) if hit["distance"] <= limit]
     if hits:
         excerpts = "\n".join(
             f'<potongan nomor="{number}" file="{hit["file"]}" lokasi="{hit["location"]}">\n'

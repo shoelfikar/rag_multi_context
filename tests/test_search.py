@@ -169,6 +169,12 @@ def test_openrouter_request_is_pinned_to_one_provider_without_retention(openrout
     }
 
 
+def test_vertex_gets_one_text_per_request(openrouter):
+    openrouter.replies += [vectors((0, [1.0, 0.0]))] * 3
+    assert len(search.embed(["a", "b", "c"], replace(ROUTED, provider="google-vertex"))) == 3
+    assert sorted(body["input"] for _, body in openrouter.requests) == [["a"], ["b"], ["c"]]
+
+
 @pytest.mark.parametrize("reply", [vectors((0, [1.0, 0.0])), vectors((0, [1.0]), (1, [1.0])), (200, {"data": []})])
 def test_wrong_number_or_size_of_vectors_is_refused(openrouter, reply):
     openrouter.replies.append(reply)

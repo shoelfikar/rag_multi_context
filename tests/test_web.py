@@ -61,7 +61,7 @@ def test_login_attempts_are_limited(client):
 
 @pytest.mark.parametrize("origin", ["https://jahat.test", "null", "http://rag.test:8443", ""])
 def test_foreign_origin_is_refused(user, documents, origin):
-    assert user.post("/api/topics", json={"name": "baru"}, headers={"origin": origin}).status_code == 403
+    assert user.post("/api/topics", json={"name": "baru", "model": "gemini"}, headers={"origin": origin}).status_code == 403
     assert everything(documents) == []
 
 
@@ -69,9 +69,30 @@ def test_foreign_host_is_refused(user):
     assert user.get("/api/topics", headers={"host": "jahat.test"}).status_code == 400
 
 
+def test_topic_keeps_the_chosen_model(user, monkeypatch, documents):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "tes")
+    assert user.post("/api/topics", json={"name": "a", "model": "qwen"}).status_code == 201
+    (documents / "lama").mkdir()  # topik dari sebelum model bisa dipilih
+    assert {t["name"]: t["model"] for t in user.get("/api/topics").json()["topics"]} == {"a": "qwen", "lama": "gemini"}
+    assert search.topic_model("a") == search.MODELS["qwen"]
+
+
+@pytest.mark.parametrize("model", [None, "", "text-embedding-3-large", ["qwen"]])
+def test_unknown_model_is_refused(user, documents, model):
+    assert user.post("/api/topics", json={"name": "a", "model": model}).status_code == 400
+    assert everything(documents) == [] and search.list_topics() == []
+
+
+def test_openrouter_model_needs_its_key(user, documents, monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    response = user.post("/api/topics", json={"name": "a", "model": "openai"})
+    assert response.status_code == 400 and "OPENROUTER_API_KEY" in response.json()["error"]
+    assert everything(documents) == []
+
+
 def test_topic_then_upload_then_status(user, documents):
-    assert user.post("/api/topics", json={"name": "pajak"}).status_code == 201
-    assert user.post("/api/topics", json={"name": "pajak"}).status_code == 409
+    assert user.post("/api/topics", json={"name": "pajak", "model": "gemini"}).status_code == 201
+    assert user.post("/api/topics", json={"name": "pajak", "model": "gemini"}).status_code == 409
     assert send(user).status_code == 202
     [topic] = user.get("/api/topics").json()["topics"]
     assert topic["name"] == "pajak" and topic["documents"][0]["state"] == "queued"
@@ -80,7 +101,7 @@ def test_topic_then_upload_then_status(user, documents):
 
 @pytest.mark.parametrize("name", ["../lain", "A B", "", None, 5, "x" * 41])
 def test_bad_topic_names_are_refused(user, documents, name):
-    assert user.post("/api/topics", json={"name": name}).status_code == 400
+    assert user.post("/api/topics", json={"name": name, "model": "gemini"}).status_code == 400
     assert everything(documents) == []
 
 

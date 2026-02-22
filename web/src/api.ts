@@ -5,7 +5,7 @@ export type Doc = {
   done: number;
   total: number;
 };
-export type Topic = { name: string; documents: Doc[] };
+export type Topic = { name: string; model: string; documents: Doc[] };
 export type Source = { number: number; file: string; location: string; text: string };
 export type ChatEvent =
   | { type: "outside" }
@@ -45,7 +45,7 @@ const post = (path: string, data: unknown) =>
   });
 
 export const login = (password: string) => post("login", { password });
-export const createTopic = (name: string) => post("topics", { name });
+export const createTopic = (name: string, model: string) => post("topics", { name, model });
 export const getTopics = async (): Promise<Topic[]> => (await (await request("topics")).json()).topics;
 
 export function upload(topic: string, file: File) {

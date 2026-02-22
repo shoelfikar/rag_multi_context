@@ -29,8 +29,8 @@ const doc = (file: string, state: Doc["state"] = "done", detail = "", done = 0, 
   done,
   total,
 });
-const imigrasi: Topic = { name: "imigrasi", documents: FILES.imigrasi.map((file) => doc(file)) };
-const perpajakan: Topic = { name: "perpajakan", documents: FILES.perpajakan.map((file) => doc(file)) };
+const imigrasi: Topic = { name: "imigrasi", model: "gemini", documents: FILES.imigrasi.map((file) => doc(file)) };
+const perpajakan: Topic = { name: "perpajakan", model: "qwen", documents: FILES.perpajakan.map((file) => doc(file)) };
 const both = [imigrasi, perpajakan];
 
 export type Reply = { events: ChatEvent[]; ending?: "stop" | "hang" };
@@ -119,13 +119,21 @@ export const states: State[] = [
     steps: [{ newTopic: "imigrasi" }],
   },
   {
+    id: "key-belum-diisi",
+    group: "Topik",
+    label: "OpenRouter belum disiapkan",
+    topics: both,
+    create: [400, "Model ini belum bisa dipakai: OPENROUTER_API_KEY belum diisi di server"],
+    steps: [{ newTopic: "resep-ibu" }],
+  },
+  {
     id: "banyak-topik",
     group: "Topik",
     label: "20 topik, nama panjang",
     topics: [
-      { name: LONG, documents: [doc("uu-6-2011-keimigrasian.pdf"), doc("rusak.pdf", "queued")] },
+      { name: LONG, model: "openai", documents: [doc("uu-6-2011-keimigrasian.pdf"), doc("rusak.pdf", "queued")] },
       ...both,
-      ...Array.from({ length: 17 }, (_, index) => ({ name: `topik-${index + 4}`, documents: [] })),
+      ...Array.from({ length: 17 }, (_, index) => ({ name: `topik-${index + 4}`, model: "gemini", documents: [] })),
     ],
     steps: [{ menu: true }],
   },
@@ -133,7 +141,7 @@ export const states: State[] = [
     id: "dokumen-kosong",
     group: "Dokumen",
     label: "Topik tanpa dokumen",
-    topics: [{ name: "resep-ibu", documents: [] }, ...both],
+    topics: [{ name: "resep-ibu", model: "openai", documents: [] }, ...both],
   },
   {
     id: "file-dipilih",
@@ -173,11 +181,13 @@ export const states: State[] = [
     topics: [
       {
         name: "perpajakan",
+        model: "qwen",
         documents: [
           doc("sdsn-uu-perpajakan-djp.pdf", "running", "Membaca halaman", 37, 426),
           doc("uu-10-2020-bea-meterai.pdf", "running", "Membuat embedding", 60, 74),
           doc("uu-12-1985-pajak-bumi-bangunan.pdf", "queued"),
           doc("uu-14-2002-pengadilan-pajak.pdf", "queued", "Kuota Gemini habis, menunggu dicoba lagi"),
+          doc("uu-9-2017-financial-information-access-en.pdf", "queued", "Saldo OpenRouter habis, menunggu diisi"),
           doc("rusak.pdf", "failed", "Failed to load document (PDFium: Data format error)."),
           doc("uu-19-1997-penagihan-pajak-surat-paksa.pdf", "missing"),
           doc("uu-7-2021-harmonisasi-peraturan-perpajakan.pdf"),
@@ -194,6 +204,7 @@ export const states: State[] = [
     topics: [
       {
         name: "perpajakan",
+        model: "qwen",
         documents: Array.from({ length: 40 }, (_, index) => {
           const names = [...FILES.perpajakan, ...FILES.imigrasi];
           const name = names[index % names.length];
@@ -209,7 +220,7 @@ export const states: State[] = [
     group: "Chat",
     label: "Dokumen belum siap",
     topics: [
-      { name: "perpajakan", documents: [doc("sdsn-uu-perpajakan-djp.pdf", "running", "Membaca halaman", 37, 426)] },
+      { name: "perpajakan", model: "qwen", documents: [doc("sdsn-uu-perpajakan-djp.pdf", "running", "Membaca halaman", 37, 426)] },
     ],
     steps: [{ view: "Chat" }],
   },
@@ -269,6 +280,22 @@ export const states: State[] = [
       },
     ],
     question("id-en-11"),
+  ),
+  chat(
+    "saldo-habis",
+    "Saldo OpenRouter habis",
+    [perpajakan, imigrasi],
+    [
+      {
+        events: [
+          {
+            type: "error",
+            message: "Saldo OpenRouter habis, jadi pertanyaan ini belum terjawab. Isi saldonya, lalu coba lagi.",
+          },
+        ],
+      },
+    ],
+    question("id-en-05"),
   ),
   chat(
     "terputus",

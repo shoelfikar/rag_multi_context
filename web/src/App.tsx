@@ -15,6 +15,7 @@ import { Button } from "./components/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./components/dialog";
 import { Sheet, SheetContent, SheetTitle } from "./components/sheet";
 import { Documents } from "./Documents";
+import { MODELS } from "./models";
 
 const processing = (topic: Topic) => topic.documents.some((doc) => /queued|running/.test(doc.state));
 
@@ -236,12 +237,13 @@ type NewTopicProps = {
 
 function NewTopic({ open, onOpenChange, onCreated }: NewTopicProps) {
   const [name, setName] = useState("");
+  const [model, setModel] = useState(Object.keys(MODELS)[0]);
   const [error, setError] = useState("");
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     try {
-      await createTopic(name);
+      await createTopic(name, model);
       setName("");
       setError("");
       onOpenChange(false);
@@ -253,7 +255,7 @@ function NewTopic({ open, onOpenChange, onCreated }: NewTopicProps) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-0 p-6">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto p-6">
         <DialogTitle className="text-lg font-semibold">Topik baru</DialogTitle>
         <DialogDescription className="mt-2">Isi topik ini tidak tercampur dengan topik lain.</DialogDescription>
         <form onSubmit={submit} className="mt-5">
@@ -271,6 +273,28 @@ function NewTopic({ open, onOpenChange, onCreated }: NewTopicProps) {
             placeholder="resep-ibu"
             aria-describedby="topic-error"
           />
+          <fieldset className="mt-5">
+            <legend className="font-medium">Model pencarian</legend>
+            <p className="mt-1 mb-2 text-muted-foreground">Tidak bisa diganti setelah topik dibuat.</p>
+            <div className="divide-y rounded-lg border">
+              {Object.entries(MODELS).map(([key, { name, note }]) => (
+                <label key={key} className="flex cursor-pointer gap-3 px-3 py-2.5 hover:bg-muted/50">
+                  <input
+                    type="radio"
+                    name="model"
+                    value={key}
+                    checked={model === key}
+                    onChange={() => setModel(key)}
+                    className="mt-0.5 size-4 shrink-0 accent-primary"
+                  />
+                  <span>
+                    <span className="block font-medium">{name}</span>
+                    <span className="block text-muted-foreground">{note}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
           <p id="topic-error" className="mt-2 text-destructive empty:hidden" role="alert">
             {error}
           </p>

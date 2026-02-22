@@ -3,6 +3,7 @@
 import json
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import timedelta
@@ -37,6 +38,18 @@ OPENROUTER = "https://openrouter.ai/api/v1/embeddings"
 GEMINI = Model(
     "gemini-embedding-2", 768, "task: search result | query: {text}", "title: {title} | text: {text}"
 )
+# Yang boleh dipilih saat topik dibuat. Ambang jaraknya ada di chat.MAX_DISTANCE.
+MODELS = {
+    "qwen": Model(
+        "qwen/qwen3-embedding-8b",
+        1024,
+        "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:{text}",
+        "{title}\n{text}",
+        "nebius/bf16",
+    ),
+    "openai": Model("openai/text-embedding-3-small", 1024, "{text}", "{title}\n{text}", "azure"),
+    "gemini": GEMINI,
+}
 
 
 class UnknownTopic(ValueError):
@@ -115,7 +128,7 @@ def model_of(table) -> Model:
 
 
 def topic_model(topic: str) -> Model:
-    return model_of(connect().open_table(topic))
+    return model_of(connect().open_table(topic)) if topic in list_topics() else GEMINI
 
 
 def list_topics() -> list[str]:
@@ -151,7 +164,14 @@ def embed(texts: list[str], model: Model, attempts: int = 6) -> list[list[float]
 
     Enam percobaan cukup untuk melewati batas per menit; batas per hari tetap gagal.
     """
-    vectors = openrouter(texts, model, attempts) if model.provider else gemini_vectors(texts, model, attempts)
+    if model.provider.startswith("google-vertex"):
+        # Vertex hanya menerima satu teks; lebih dari itu dijawab 404 "No allowed providers".
+        with ThreadPoolExecutor(16) as pool:
+            vectors = [v for [v] in pool.map(lambda text: openrouter([text], model, attempts), texts)]
+    elif model.provider:
+        vectors = openrouter(texts, model, attempts)
+    else:
+        vectors = gemini_vectors(texts, model, attempts)
     if [len(vector) for vector in vectors] != [model.dimensions] * len(texts):
         sizes = sorted({len(vector) for vector in vectors})
         raise ServiceError(f"{model.key}: {len(vectors)} embedding berukuran {sizes} untuk {len(texts)} teks")

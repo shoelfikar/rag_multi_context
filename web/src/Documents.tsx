@@ -11,6 +11,7 @@ import {
 import { type DragEvent, useRef, useState } from "react";
 import { type Doc, message, type Topic, upload } from "./api";
 import { Button } from "./components/button";
+import { MODELS } from "./models";
 
 const TYPES = ".pdf,.docx,.xlsx,.pptx,.md,.html";
 
@@ -23,6 +24,7 @@ export function Documents({ topic, hidden, refresh }: { topic: Topic; hidden: bo
   const [errors, setErrors] = useState<string[]>([]);
   const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const model = MODELS[topic.model];
 
   function choose(files: FileList | null) {
     if (sending || !files?.length) return;
@@ -92,10 +94,13 @@ export function Documents({ topic, hidden, refresh }: { topic: Topic; hidden: bo
         <p className="mt-3 flex gap-2.5 text-sm text-muted-foreground">
           <ShieldAlert className="mt-0.5 size-4 shrink-0 text-foreground" aria-hidden />
           <span>
-            <strong className="font-semibold text-foreground">Jangan upload dokumen pribadi atau rahasia.</strong> Isi
-            dokumen dan pertanyaan dikirim ke Gemini gratis, dan Google boleh memakainya.
+            <strong className="font-semibold text-foreground">Jangan upload dokumen pribadi atau rahasia.</strong>{" "}
+            {model?.openRouter
+              ? "Isinya diindeks lewat OpenRouter tanpa disimpan, tetapi pertanyaan dan potongan yang cocok tetap dikirim ke Gemini gratis, dan Google boleh memakainya."
+              : "Isi dokumen dan pertanyaan dikirim ke Gemini gratis, dan Google boleh memakainya."}
           </span>
         </p>
+        <p className="mt-2 pl-6.5 text-sm text-muted-foreground">Model pencarian: {model?.name ?? topic.model}</p>
         {chosen.length > 0 && (
           <div className="mt-5 rounded-xl bg-raised p-4">
             <ul className="space-y-1.5 text-sm">
