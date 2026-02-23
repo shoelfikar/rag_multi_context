@@ -1,6 +1,8 @@
 import json
+from types import SimpleNamespace
 
 import pytest
+from conftest import quota_error
 
 from rag import chat, ingest, search
 
@@ -13,7 +15,7 @@ def model(write, monkeypatch):
     monkeypatch.setattr(chat, "MAX_DISTANCE", dict.fromkeys(chat.MAX_DISTANCE, 2))
     calls, replies = [], []
 
-    def generate(system, messages, schema=None):
+    def generate(system, messages, schema=None, bill=None):
         if schema:  # saringan topik diuji sendiri di bawah
             yield judged("tarif pajak kucing")
             return
@@ -91,7 +93,7 @@ def scoped(model, monkeypatch):
     """Seperti `model`, tetapi balasan pertama adalah hasil saringan dan semua permintaan dicatat."""
     calls, replies = model
 
-    def generate(system, messages, schema=None):
+    def generate(system, messages, schema=None, bill=None):
         calls.append((system, messages))
         yield from replies.pop(0)
 
@@ -160,3 +162,93 @@ def test_question_cannot_close_its_own_quotes(scoped):
 
 def test_every_offered_model_has_its_own_threshold():
     assert {offered.name for offered in search.MODELS.values()} == chat.MAX_DISTANCE.keys()
+
+
+# --- Kuota chat Gemini habis ---
+
+
+def chunks(*texts, cost=0.0004, ending="data: [DONE]\n\n"):
+    """Aliran asli OpenRouter: komentar, potongan teks, lalu potongan biaya."""
+    lines = [": OPENROUTER PROCESSING\n\n"]
+    for text in texts:
+        lines.append(f"data: {json.dumps({'choices': [{'delta': {'content': text}}]})}\n\n")
+    if ending:
+        last = {"choices": [{"delta": {"content": ""}, "finish_reason": "stop"}], "usage": {"cost": cost}}
+        lines += [f"data: {json.dumps(last)}\n\n", ending]
+    return 200, "".join(lines).encode()
+
+
+@pytest.fixture
+def exhausted(write, monkeypatch):
+    """Gemini chat yang kuota hariannya habis, dengan jawaban asli Google. Mengembalikan daftar panggilannya."""
+    write("t/a.md", "# Tarif\n\nTarif pajak kucing 7%.")
+    ingest.ingest("t")
+    monkeypatch.setattr(chat, "MAX_DISTANCE", dict.fromkeys(chat.MAX_DISTANCE, 2))
+    monkeypatch.setattr(chat, "reopens", 0.0)
+    calls = []
+
+    def generate_content_stream(**request):
+        calls.append(request)
+        raise quota_error("14745s", "generate_content", "GenerateRequestsPerDayPerProjectPerModel", "500")
+        yield
+
+    client = SimpleNamespace(models=SimpleNamespace(generate_content_stream=generate_content_stream))
+    monkeypatch.setattr(search.genai, "Client", lambda **_: client)
+    monkeypatch.setenv("GEMINI_API_KEY", "palsu")
+    return calls
+
+
+def test_exhausted_quota_spends_nothing_without_consent(exhausted, openrouter):
+    for _ in range(2):
+        with pytest.raises(chat.ChatQuota) as full:
+            list(chat.answer("t", "tarif pajak kucing", []))
+        assert 14700 < full.value.seconds <= 14745
+    # Google tidak ditanya lagi sebelum jam yang disebutnya.
+    assert len(exhausted) == 1 and openrouter.requests == []
+
+
+def test_consent_answers_through_one_private_provider(exhausted, openrouter):
+    openrouter.replies += [chunks(judged("tarif pajak kucing")), chunks("Tarifnya ", "7% [1].")]
+    events = list(chat.answer("t", "tarif pajak kucing", [], paid=True))
+    assert "".join(event.get("text", "") for event in events) == "Tarifnya 7% [1]."
+    assert events[-1] == {"type": "paid", "model": chat.PAID.label, "cost": pytest.approx(0.0008)}
+    for headers, request in openrouter.requests:
+        assert headers["Authorization"] == "Bearer rahasia-tes" and request["model"] == chat.PAID.name
+        assert request["max_tokens"] <= 4000
+        assert request["provider"] == {"only": [chat.PAID.provider], "allow_fallbacks": False, "zdr": True}
+    schema = openrouter.requests[0][1]["response_format"]["json_schema"]
+    assert schema["strict"] and schema["schema"]["additionalProperties"] is False
+    assert "response_format" not in openrouter.requests[1][1]
+
+
+def test_unrelated_question_is_refused_by_the_paid_model_too(exhausted, openrouter):
+    openrouter.replies.append(chunks(judged("", other=True)))
+    events = list(chat.answer("t", "bagaimana code looping menggunakan python", [], paid=True))
+    assert [event["type"] for event in events] == ["scope", "paid"] and len(openrouter.requests) == 1
+
+
+def test_consent_costs_nothing_while_gemini_answers(exhausted, openrouter, monkeypatch):
+    replies = [judged("tarif pajak kucing"), "7% [1]."]
+    client = SimpleNamespace(
+        models=SimpleNamespace(generate_content_stream=lambda **_: iter([SimpleNamespace(text=replies.pop(0))]))
+    )
+    monkeypatch.setattr(search.genai, "Client", lambda **_: client)
+    events = list(chat.answer("t", "tarif pajak kucing", [], paid=True))
+    assert events[-1]["type"] == "sources" and openrouter.requests == []
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        ((402, {"error": {"code": 402, "message": "saldo"}}), search.CreditExhausted),
+        ((429, {"error": {"code": 429, "message": "pelan"}}), search.RateLimited),
+        ((502, b"<html>"), search.OpenRouterDown),
+        (chunks("Tarifnya ", ending=""), search.OpenRouterDown),
+        ((200, b'data: {"choices": [{"delta": {"content": "7"}, "finish_reason": "length"}]}\n\n'), search.OpenRouterDown),
+        ((200, b'data: {"error": {"code": 502, "message": "putus"}, "choices": []}\n\n'), search.OpenRouterDown),
+    ],
+)
+def test_broken_paid_answer_is_an_error(exhausted, openrouter, reply, expected):
+    openrouter.replies += [chunks(judged("tarif pajak kucing")), reply]
+    with pytest.raises(expected):
+        list(chat.answer("t", "tarif pajak kucing", [], paid=True))

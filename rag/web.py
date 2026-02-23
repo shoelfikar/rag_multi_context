@@ -201,12 +201,15 @@ async def ask(request: Request) -> Response:
 
     def events():
         try:
-            for event in chat.answer(topic, question.strip(), turns):
+            for event in chat.answer(topic, question.strip(), turns, data.get("paid") is True):
                 yield {"data": json.dumps(event, ensure_ascii=False)}
             yield {"data": json.dumps({"type": "done"})}
         except search.ServiceError as error:
             print(error, file=sys.stderr, flush=True)
-            yield {"data": json.dumps({"type": "error", "message": error.message})}
+            event = {"type": "error", "message": error.message}
+            if isinstance(error, chat.ChatQuota) and os.environ.get("OPENROUTER_API_KEY"):
+                event["offer"] = {"model": chat.PAID.label, "seconds": error.seconds}
+            yield {"data": json.dumps(event)}
 
     return EventSourceResponse(iterate_in_threadpool(events()))
 

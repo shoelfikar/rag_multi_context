@@ -59,6 +59,8 @@ async function play(state: State) {
       field.files = data.files;
       field.dispatchEvent(new Event("change", { bubbles: true }));
       if (step.send) (await button("Upload 1")).click();
+    } else if ("pay" in step) {
+      (await button("Lanjutkan berbayar")).click();
     } else if ("source" in step) {
       (await button(`Buka sumber ${step.source}`)).click();
     } else {
@@ -67,7 +69,7 @@ async function play(state: State) {
       type(field, step.ask);
       (await button("Tanya")).click();
       await until(() => document.querySelectorAll("article").length > before);
-      if (step !== state.steps!.at(-1))
+      if (step !== state.steps!.at(-1) && !("pay" in state.steps!.at(-1)!))
         await until(() =>
           [...document.querySelectorAll("[role=status]")].some((e) => e.textContent === "Jawaban selesai"),
         );

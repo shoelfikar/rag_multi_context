@@ -7,14 +7,18 @@ export type Doc = {
 };
 export type Topic = { name: string; model: string; documents: Doc[] };
 export type Source = { number: number; file: string; location: string; text: string };
+/** Kuota chat gratis habis: bisa dilanjutkan dengan model berbayar, dan terbuka lagi setelah `seconds`. */
+export type Offer = { model: string; seconds: number };
 export type ChatEvent =
   /** Hasil saringan topik: tidak relevan sama sekali, sebagian, atau hanya sapaan. */
   | { type: "scope"; relevant: "none" | "part" | "greeting" }
   | { type: "outside" }
   | { type: "text"; text: string }
   | { type: "sources"; cited: boolean; sources: Source[] }
+  /** Ditulis model berbayar, biayanya dalam dolar. */
+  | { type: "paid"; model: string; cost: number }
   | { type: "done" }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string; offer?: Offer };
 
 export class ApiError extends Error {
   constructor(
@@ -60,8 +64,9 @@ export async function* ask(
   topic: string,
   question: string,
   history: { question: string; answer: string }[],
+  paid: boolean,
 ): AsyncGenerator<ChatEvent> {
-  const response = await post("chat", { topic, question, history });
+  const response = await post("chat", { topic, question, history, paid });
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
   let pending = "";
   for (;;) {

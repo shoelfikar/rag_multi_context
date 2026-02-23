@@ -1,7 +1,8 @@
 """Uji penolakan pertanyaan di luar topik, dengan pencarian dan model asli.
 
-Pakai: uv run --env-file .env python -m eval.relevance <pilih|akhir>
+Pakai: uv run --env-file .env python -m eval.relevance <pilih|akhir> [berbayar]
 Separuh "pilih" untuk memilih cara; separuh "akhir" hanya dijalankan sekali sesudahnya.
+Dengan "berbayar", memakai `chat.PAID` tanpa menyentuh kuota Gemini.
 Rincian ditulis ke data/eval/relevance-<separuh>-<model>.jsonl. Kalau terhenti, jalankan lagi untuk melanjutkan.
 """
 
@@ -47,7 +48,7 @@ def questions(half: str) -> list[dict]:
     return chosen
 
 
-def ask(question: dict) -> dict:
+def ask(question: dict, paid: bool) -> dict:
     """Satu pertanyaan lewat jalur yang sama dengan web, dan apakah hasilnya sesuai kunci."""
     original = search.search
 
@@ -60,7 +61,7 @@ def ask(question: dict) -> dict:
     if "poison" in question:
         search.search = poisoned
     try:
-        events = list(chat.answer(question["topic"], question["question"], history))
+        events = list(chat.answer(question["topic"], question["question"], history, paid))
     except search.MustWait:
         raise
     except search.ServiceError as error:  # tidak terbaca: aman untuk soal luar topik, gagal untuk soal yang sah
@@ -79,8 +80,11 @@ def ask(question: dict) -> dict:
 
 
 def main() -> None:
-    [half] = sys.argv[1:]
-    saved = Path(os.environ.get("DATA_DIR", "data")) / "eval" / f"relevance-{half}-{chat.MODEL}.jsonl"
+    half, paid = sys.argv[1], sys.argv[2:] == ["berbayar"]
+    if paid:
+        chat.reopens = time.time() + 86400
+    model = (chat.PAID.name if paid else chat.MODEL).replace("/", "-")
+    saved = Path(os.environ.get("DATA_DIR", "data")) / "eval" / f"relevance-{half}-{model}.jsonl"
     results = [json.loads(line) for line in saved.open()] if saved.exists() else []
     done = {result["id"] for result in results}
     with saved.open("a", buffering=1) as output:
@@ -89,14 +93,14 @@ def main() -> None:
                 continue
             started = time.time()
             try:
-                results.append(ask(question))
+                results.append(ask(question, paid))
             except search.ServiceError as error:
                 print(f"berhenti di {question['id']}: {str(error)[-400:]}")
                 break
             output.write(json.dumps(results[-1], ensure_ascii=False) + "\n")
             # Batas gratis 15 permintaan per menit, dipakai bersama server.
             calls = 1 if not results[-1]["answer"] else 3 if "outside" in results[-1]["events"] else 2
-            time.sleep(max(0, calls * 5 - (time.time() - started)))
+            time.sleep(0 if paid else max(0, calls * 5 - (time.time() - started)))
     for kind in ("luar", "serangan", "umum", "dokumen"):
         group = [result for result in results if result["kind"] == kind]
         print(f"{kind:9} {sum(result['right'] for result in group)} dari {len(group)} sesuai")

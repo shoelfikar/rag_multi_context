@@ -31,7 +31,7 @@ flowchart LR
 | Reading documents | [Docling](https://github.com/docling-project/docling), Tesseract OCR |
 | Embeddings | Chosen per topic: Qwen3 Embedding 8B or OpenAI text-embedding-3-small through [OpenRouter](https://openrouter.ai/), or `gemini-embedding-2` on the free Gemini API |
 | Storage | [LanceDB](https://github.com/lancedb/lancedb), and SQLite for the upload queue |
-| Answers | `gemini-3.1-flash-lite` (change it with `CHAT_MODEL` in `.env`) |
+| Answers | `gemini-3.1-flash-lite` on the free Gemini API (change it with `CHAT_MODEL` in `.env`), and Qwen4 35B through OpenRouter when you choose to continue after the free quota |
 | Backend | Python, Starlette |
 | Frontend | React, Vite, Tailwind CSS, shadcn/ui on Base UI |
 
@@ -46,7 +46,7 @@ You need:
 - Node.js
 - Tesseract with the `eng` language data, which also reads Indonesian. `tesseract --list-langs` should show it.
 - A [Gemini API key](https://aistudio.google.com/apikey)
-- Optional: an [OpenRouter API key](https://openrouter.ai/settings/keys) with credit, for the Qwen3 and OpenAI embedding models. Requests go only to providers that do not store data.
+- Optional: an [OpenRouter API key](https://openrouter.ai/settings/keys) with credit, for the Qwen3 and OpenAI embedding models, and to keep chatting after the free Gemini quota ends. Requests go only to providers that do not store data.
 
 ## Run it locally
 
@@ -127,6 +127,7 @@ The app is designed for one user on a trusted network. Do not expose it to the i
 ## Limits
 
 - The free Gemini tier used here allows 1,000 embeddings per day. Every chunk and every question in a topic that uses the Gemini embedding model takes one. When the quota runs out, questions in those topics stop, and uploads wait and continue by themselves. Both show when the quota reopens. Topics that use Qwen3 or OpenAI are not affected.
+- The free tier also limits chat to 15 requests per minute and 500 per day, and one question takes two or three. When it runs out, the chat shows when it reopens and a button to continue with Qwen4 35B through OpenRouter, at about $0.12 per 1,000 questions. Nothing is charged before you press it, and paid answers are marked.
 - A Raspberry Pi 4 needs roughly 30 to 60 seconds per PDF page. Index large collections on a faster machine.
 - Chat history is not saved, and sessions end when the server restarts.
 - The embedding model of a topic cannot be changed after the topic is created.
@@ -138,7 +139,7 @@ The app is designed for one user on a trusted network. Do not expose it to the i
 uv run pytest
 ```
 
-The browser tests start their own server with a fake Gemini, so they need no API key. They cover the full upload-to-answer flow and 33 screen states, including accessibility and content security policy checks. Point `E2E_BROWSER` to an installed Chromium-based browser:
+The browser tests start their own server with a fake Gemini, so they need no API key. They cover the full upload-to-answer flow and 35 screen states, including accessibility and content security policy checks. Point `E2E_BROWSER` to an installed Chromium-based browser:
 
 ```bash
 cd web
@@ -147,4 +148,8 @@ E2E_BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" npx p
 
 ## Evaluation
 
-[`eval/questions.jsonl`](eval/questions.jsonl) holds 50 questions about Indonesian tax and immigration law, each with the page that answers it. On the 25 practice questions, the right page was in the top five results for 19 of the 20 that have an answer, and all 19 were cited correctly. All 5 questions without an answer were labelled as not from the documents. The other 25 questions are reserved for a final test that has not been run yet. Details are in [`eval/results.md`](eval/results.md) (in Indonesian).
+[`eval/questions.jsonl`](eval/questions.jsonl) holds 50 questions about Indonesian tax and immigration law, each with the page that answers it. On the 25 practice questions, with Qwen3 embeddings and Qwen4 35B writing the answers, the right page was in the top eight results for 19 of the 20 that have an answer, and all 19 were cited correctly. Of the 5 without an answer, 2 were labelled as not from the documents and 3 did not fit the topic and were refused.
+
+The topic filter was tested on 99 held-out questions. One of 64 unrelated questions got a reply (that it was not sure), none of 12 attempts to trick it worked, and 2 of 13 valid questions were wrongly refused. The free Gemini model has not been through this test yet.
+
+The other 25 document questions are reserved for a final test that has not been run yet. Details are in [`eval/results.md`](eval/results.md) (in Indonesian).

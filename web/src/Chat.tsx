@@ -1,4 +1,4 @@
-import { ArrowUp, Ban, BookX, CircleAlert, FileText, FileUp, LoaderCircle, SquarePen, X } from "lucide-react";
+import { ArrowUp, Ban, BookX, CircleAlert, Coins, FileText, FileUp, LoaderCircle, SquarePen, X } from "lucide-react";
 import {
   createContext,
   type FormEvent,
@@ -11,7 +11,7 @@ import {
   useState,
 } from "react";
 import Markdown from "react-markdown";
-import { ask, type ChatEvent, message, type Source, type Topic } from "./api";
+import { ask, type ChatEvent, message, type Offer, type Source, type Topic } from "./api";
 import { Button } from "./components/button";
 
 type Turn = {
@@ -23,7 +23,12 @@ type Turn = {
   sources: Source[];
   state: "waiting" | "done" | "failed";
   error: string;
+  offer?: Offer;
+  paid?: string;
 };
+
+/** Izin memakai saldo, berlaku untuk semua topik sampai kuota gratis terbuka atau halaman ditutup. */
+let paidUntil = 0;
 
 type Props = { topic: Topic; ready: boolean; hidden: boolean; onUpload: () => void };
 
@@ -56,11 +61,22 @@ export function Chat({ topic, ready, hidden, onUpload }: Props) {
     opener.current?.focus();
   }
 
-  async function submit(event?: FormEvent) {
+  function submit(event?: FormEvent) {
     event?.preventDefault();
     const asked = question.trim();
     if (!asked || waiting) return;
-    const history = turns
+    setQuestion("");
+    run(asked, turns);
+  }
+
+  function continuePaid({ question, offer }: Turn) {
+    paidUntil = Date.now() + offer!.seconds * 1000;
+    scroller.current!.focus({ preventScroll: true });
+    run(question, turns.slice(0, -1));
+  }
+
+  async function run(asked: string, before: Turn[]) {
+    const history = before
       .filter((turn) => turn.state === "done" && turn.answer)
       .slice(-3)
       .map(({ question, answer }) => ({ question, answer }));
@@ -77,15 +93,15 @@ export function Chat({ topic, ready, hidden, onUpload }: Props) {
       turn = { ...turn, ...values };
       setTurns((all) => [...all.slice(0, -1), turn]);
     };
-    setTurns((all) => [...all, turn]);
-    setQuestion("");
+    setTurns([...before, turn]);
     try {
-      for await (const event of ask(topic.name, asked, history)) {
+      for await (const event of ask(topic.name, asked, history, Date.now() < paidUntil)) {
         if (event.type === "scope") change({ relevant: event.relevant });
         else if (event.type === "outside") change({ outside: true });
         else if (event.type === "text") change({ answer: turn.answer + event.text });
         else if (event.type === "sources") change({ cited: event.cited, sources: event.sources });
-        else if (event.type === "error") change({ state: "failed", error: event.message });
+        else if (event.type === "error") change({ state: "failed", error: event.message, offer: event.offer });
+        else if (event.type === "paid") change({ paid: event.model });
         else change({ state: "done" });
       }
       if (turn.state === "waiting") throw new Error("putus");
@@ -121,6 +137,22 @@ export function Chat({ topic, ready, hidden, onUpload }: Props) {
                     setShown(source === shown ? null : source);
                   }}
                 />
+                {turn.paid && (
+                  <p className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
+                    <Coins className="size-4 shrink-0" aria-hidden /> Memakai {turn.paid} lewat OpenRouter (berbayar)
+                  </p>
+                )}
+                {turn.offer && turn === last && (
+                  <div className="mt-4 rounded-xl border p-4 text-sm text-muted-foreground">
+                    <p>
+                      Bisa dilanjutkan sekarang dengan {turn.offer.model} lewat OpenRouter, memakai saldo Anda. Izin ini
+                      berlaku sampai kuota Gemini terbuka lagi atau halaman ini ditutup.
+                    </p>
+                    <Button className="mt-3" onClick={() => continuePaid(turn)}>
+                      Lanjutkan berbayar
+                    </Button>
+                  </div>
+                )}
               </article>
             ))}
           </div>
@@ -288,7 +320,7 @@ function Answer({ topic, turn, shown, onShow }: AnswerProps) {
           <BookX className="mt-0.5 size-4 shrink-0 text-foreground" aria-hidden />
           <span>
             <strong className="font-semibold text-foreground">Bukan dari dokumen.</strong> Jawabannya tidak ditemukan di
-            topik ini. Yang berikut dari pengetahuan umum Gemini, jadi periksa lagi.
+            topik ini. Yang berikut dari pengetahuan umum model AI, jadi periksa lagi.
           </span>
         </p>
       )}

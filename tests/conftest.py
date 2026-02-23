@@ -1,6 +1,10 @@
 import hashlib
+import json
 import math
 import re
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import SimpleNamespace
 
 import pytest
 
@@ -39,3 +43,56 @@ def write(documents):
         return path
 
     return _write
+
+
+def quota_error(delay, metric="embed_content", quota="EmbedContentRequestsPerDayPerProjectPerModel", value="1000"):
+    """Jawaban asli Google saat batas harian habis, direkam 24 Desember 2026. Hanya waktu tunggunya diganti."""
+    detail = {
+        "error": {
+            "code": 429,
+            "message": "You exceeded your current quota, please check your plan and billing details.",
+            "status": "RESOURCE_EXHAUSTED",
+            "details": [
+                {"@type": "type.googleapis.com/google.rpc.Help", "links": []},
+                {
+                    "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                    "violations": [
+                        {
+                            "quotaMetric": f"generativelanguage.googleapis.com/{metric}_free_tier_requests",
+                            "quotaId": f"{quota}-FreeTier",
+                            "quotaValue": value,
+                        }
+                    ],
+                },
+                {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": delay},
+            ],
+        }
+    }
+    return search.errors.ClientError(429, detail)
+
+
+@pytest.fixture
+def openrouter(monkeypatch):
+    """Server palsu: isi `replies` dengan (status, isi), lalu periksa `requests`."""
+    replies, requests = [], []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+            requests.append((dict(self.headers), body))
+            status, reply = replies.pop(0)
+            self.send_response(status)
+            self.end_headers()
+            self.wfile.write(reply if isinstance(reply, bytes) else json.dumps(reply).encode())
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    monkeypatch.setattr(search, "OPENROUTER", f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setattr(search.time, "sleep", lambda seconds: None)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "rahasia-tes")
+    yield SimpleNamespace(replies=replies, requests=requests)
+    server.shutdown()
+    server.server_close()

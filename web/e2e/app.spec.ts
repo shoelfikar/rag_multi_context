@@ -163,6 +163,16 @@ test("dari topik baru sampai jawaban bersumber, tanpa mouse", async ({ page }, i
   await expect(refused).toContainText(`Tidak relevan dengan topik ${other}.`);
   await expect(refused).not.toContainText("Kunci biasanya");
 
+  // Kuota gratis habis: model berbayar baru dipakai setelah tombolnya ditekan.
+  await area.getByRole("textbox", { name: `Pertanyaan untuk ${other}` }).fill("Di mana kunci kuota?");
+  await page.keyboard.press("Enter");
+  const paid = area.getByRole("article").last();
+  await expect(paid.getByRole("alert")).toContainText("Kuota Gemini gratis habis");
+  await expect(paid).not.toContainText("Kunci biasanya");
+  await paid.getByRole("button", { name: "Lanjutkan berbayar" }).press("Enter");
+  await expect(paid).toContainText("Kunci biasanya");
+  await expect(paid).toContainText("lewat OpenRouter (berbayar)");
+
   await expect(page).toHaveTitle("Rak Dokumen");
   expect(problems).toEqual([]);
 });

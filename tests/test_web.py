@@ -156,7 +156,7 @@ def test_chat_streams_events(ready, monkeypatch):
     history = [{"question": str(n), "answer": "j"} for n in range(5)]
     response = ready.post("/api/chat", json={"topic": "pajak", "question": " apa? ", "history": history})
     [text, done] = events(response)
-    assert text["text"] == "('pajak', 'apa?', [('2', 'j'), ('3', 'j'), ('4', 'j')])" and done == {"type": "done"}
+    assert text["text"] == "('pajak', 'apa?', [('2', 'j'), ('3', 'j'), ('4', 'j')], False)" and done == {"type": "done"}
 
 
 @pytest.mark.parametrize(
@@ -176,6 +176,24 @@ def test_each_failing_service_is_explained(ready, monkeypatch, error, words):
     monkeypatch.setattr(chat, "answer", failing)
     [event] = events(ready.post("/api/chat", json={"topic": "pajak", "question": "apa?"}))
     assert event["type"] == "error" and words in event["message"] and "internal" not in event["message"]
+
+
+def test_only_exhausted_chat_quota_offers_to_continue(ready, monkeypatch):
+    """Kuota embedding tidak bisa dilanjutkan, jadi tombolnya tidak boleh muncul."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "palsu")
+    offers = []
+    for error in (chat.ChatQuota("penuh", 14745), search.QuotaExceeded("penuh", 14745)):
+        monkeypatch.setattr(chat, "answer", lambda *_, error=error: (_ for _ in ()).throw(error))
+        [event] = events(ready.post("/api/chat", json={"topic": "pajak", "question": "apa?"}))
+        offers.append(event.get("offer"))
+    assert offers == [{"model": chat.PAID.label, "seconds": 14745}, None]
+
+
+@pytest.mark.parametrize("sent", [True, "true", 1, None])
+def test_only_true_counts_as_consent(ready, monkeypatch, sent):
+    monkeypatch.setattr(chat, "answer", lambda *args: iter([{"type": "text", "text": str(args[3])}]))
+    [text, _] = events(ready.post("/api/chat", json={"topic": "pajak", "question": "apa?", "paid": sent}))
+    assert text["text"] == str(sent is True)
 
 
 @pytest.mark.parametrize(

@@ -43,6 +43,16 @@ const reply = (id: string): Reply => {
       : [...text, { type: "sources", cited: true, sources: one.sources }, { type: "done" }],
   };
 };
+const PAID: ChatEvent = { type: "paid", model: "Qwen4 35B", cost: 0.0003 };
+const offered: Reply = {
+  events: [
+    {
+      type: "error",
+      message: "Kuota Gemini gratis habis sampai pukul 15.00 WIB, jadi pertanyaan ini belum terjawab.",
+      offer: { model: "Qwen4 35B", seconds: 14745 },
+    },
+  ],
+};
 const question = (id: string) => answers.find((answer) => answer.id === id)!.question;
 
 export type State = {
@@ -66,6 +76,7 @@ export type State = {
     | { files: [string, number][]; send?: boolean }
     | { ask: string }
     | { source: number }
+    | { pay: true }
   )[];
 };
 
@@ -302,6 +313,16 @@ export const states: State[] = [
     ],
     question("id-en-11"),
   ),
+  chat("kuota-chat", "Kuota chat habis, bisa dilanjutkan", [perpajakan, imigrasi], [offered], question("id-en-05")),
+  {
+    ...chat(
+      "berbayar",
+      "Dilanjutkan dengan model berbayar",
+      [perpajakan, imigrasi],
+      [offered, { events: [...reply("id-en-05").events.slice(0, -1), PAID, { type: "done" }] }],
+    ),
+    steps: [{ ask: question("id-en-05") }, { pay: true }],
+  },
   chat(
     "saldo-habis",
     "Saldo OpenRouter habis",

@@ -33,7 +33,7 @@ class Model:
         return "OpenRouter" if self.provider else "Gemini"
 
 
-OPENROUTER = "https://openrouter.ai/api/v1/embeddings"
+OPENROUTER = "https://openrouter.ai/api/v1"
 WIB = timezone(timedelta(hours=7))
 SHORT_WAIT = 90  # detik; batas per menit terbuka sebelum ini, batas per hari biasanya tidak
 GEMINI = Model(
@@ -87,7 +87,7 @@ class QuotaExceeded(GeminiError, MustWait):
 
 class OpenRouterError(ServiceError):
     service = "OpenRouter"
-    message = "OpenRouter menolak model topik ini. Penyebabnya ada di log server."
+    message = "OpenRouter menolak permintaan ini. Penyebabnya ada di log server."
 
 
 class CreditExhausted(OpenRouterError, MustWait):
@@ -149,11 +149,13 @@ def indexed_files(topic: str) -> set[str]:
 
 
 @contextmanager
-def gemini(attempts: int, **retries):
+def gemini(attempts: int):
     """Klien Gemini, dengan error yang bisa dibaca pengguna."""
     if not os.environ.get("GEMINI_API_KEY"):
         raise GeminiError("GEMINI_API_KEY kosong. Jalankan dengan `uv run --env-file .env`.")
-    retry = types.HttpRetryOptions(attempts=attempts, initial_delay=5, max_delay=60, **retries)
+    # Tanpa 429: mengulang kuota harian yang habis hanya membuang waktu.
+    codes = [408, 500, 502, 503, 504]
+    retry = types.HttpRetryOptions(attempts=attempts, initial_delay=5, max_delay=60, http_status_codes=codes)
     try:
         # Tanpa batas waktu (milidetik), satu permintaan pernah menggantung 20 menit.
         yield genai.Client(http_options=types.HttpOptions(retry_options=retry, timeout=60_000))
@@ -185,8 +187,7 @@ def gemini_vectors(texts: list[str], model: Model, attempts: int) -> list[list[f
     waits = attempts - 2  # pertanyaan (2 percobaan) tidak menunggu batas per menit
     while True:
         try:
-            # Tanpa 429: mengulang kuota harian yang habis hanya membuang 2,5 menit.
-            with gemini(attempts, http_status_codes=[408, 500, 502, 503, 504]) as client:
+            with gemini(attempts) as client:
                 response = client.models.embed_content(
                     model=model.name,
                     # List string digabung diam-diam menjadi satu embedding, jadi pakai Content.
@@ -201,22 +202,45 @@ def gemini_vectors(texts: list[str], model: Model, attempts: int) -> list[list[f
             time.sleep(full.seconds)
 
 
-def openrouter(texts: list[str], model: Model, attempts: int) -> list[list[float]]:
+def only(provider: str) -> dict:
+    """Satu penyedia yang tidak menyimpan data. Penyedia lain bisa memakai presisi berbeda."""
+    return {"only": [provider], "allow_fallbacks": False, "zdr": True}
+
+
+def openrouter_headers() -> dict:
     if not os.environ.get("OPENROUTER_API_KEY"):
         raise OpenRouterError("OPENROUTER_API_KEY kosong di .env")
+    return {"Authorization": f"Bearer {os.environ['OPENROUTER_API_KEY']}"}
+
+
+def openrouter_error(answer: dict, status: int) -> OpenRouterError:
+    problem = answer.get("error") or {}
+    code = problem.get("code") or status
+    source = (problem.get("metadata") or {}).get("limit_source", "")
+    detail = f"OpenRouter ({code}): {problem.get('message')}"
+    # Batas kredit pada key memakai 403, bukan 402.
+    if code == 402 and source != "openrouter_in_flight_budget" or code == 403 and source:
+        return CreditExhausted(detail)
+    if code in (402, 429):
+        return RateLimited(detail)
+    if code == 408 or code >= 500:
+        return OpenRouterDown(detail)
+    return OpenRouterError(detail)
+
+
+def openrouter(texts: list[str], model: Model, attempts: int) -> list[list[float]]:
     request = {
         "model": model.name,
         "input": texts,
         "dimensions": model.dimensions,
-        # Satu penyedia yang tidak menyimpan data. Penyedia lain bisa memakai presisi berbeda.
-        "provider": {"only": [model.provider], "allow_fallbacks": False, "zdr": True},
+        "provider": only(model.provider),
     }
-    headers = {"Authorization": f"Bearer {os.environ['OPENROUTER_API_KEY']}"}
+    headers = openrouter_headers()
     for attempt in range(attempts):
         if attempt:
             time.sleep(min(5 * 2 ** (attempt - 1), 60))
         try:
-            response = httpx2.post(OPENROUTER, json=request, headers=headers, timeout=60)
+            response = httpx2.post(f"{OPENROUTER}/embeddings", json=request, headers=headers, timeout=60)
             answer = response.json()
         except httpx2.HTTPError as problem:
             error = OpenRouterDown(f"OpenRouter tidak bisa dihubungi: {problem}")
@@ -226,19 +250,9 @@ def openrouter(texts: list[str], model: Model, attempts: int) -> list[list[float
             continue
         if "data" in answer:
             return [item["embedding"] for item in sorted(answer["data"], key=lambda item: item["index"])]
-        problem = answer.get("error") or {}
-        code = problem.get("code") or response.status_code
-        source = (problem.get("metadata") or {}).get("limit_source", "")
-        detail = f"OpenRouter ({code}): {problem.get('message')}"
-        # Batas kredit pada key memakai 403, bukan 402.
-        if code == 402 and source != "openrouter_in_flight_budget" or code == 403 and source:
-            raise CreditExhausted(detail)
-        if code in (402, 429):
-            error = RateLimited(detail)
-        elif code == 408 or code >= 500:
-            error = OpenRouterDown(detail)
-        else:
-            raise OpenRouterError(detail)
+        error = openrouter_error(answer, response.status_code)
+        if not isinstance(error, RateLimited | OpenRouterDown):
+            raise error
     raise error
 
 

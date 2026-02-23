@@ -25,9 +25,13 @@ subprocess.run(
 )  # fmt: skip
 
 
-def fake_generate(system, messages, schema=None):
+def fake_generate(system, messages, schema=None, bill=None):
     if schema:
         question = messages[-1][1].split("<pertanyaan>\n")[1].split("\n</pertanyaan>")[0]
+        if "kuota" in question:
+            if bill is None:
+                raise chat.ChatQuota("habis", 3600)
+            bill.append(0.001)
         related = "Python" not in question
         reply = {"subject": question, "relevant": question if related else "", "other": not related, "greeting": False}
         yield json.dumps(reply)
