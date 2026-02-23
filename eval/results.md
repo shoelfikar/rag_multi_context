@@ -138,3 +138,14 @@ MRR, serta jumlah soal ditemukan di atas tidak berubah saat diuji ulang.
 |---|---:|---:|
 | Nebius | 7,6 detik | 13,4 detik |
 | PrimeIntellect | 1,0 detik | 2,1 detik |
+
+### Jumlah potongan yang dibaca chat
+
+Dengan Qwen3 8B, halaman yang benar kadang ada di urutan ke-6, sedangkan chat hanya membaca 5 potongan.
+Dari 20 soal latihan yang punya jawaban:
+
+| Potongan teratas | 5 | 6 | 8 | 10 | 15 |
+|---|---:|---:|---:|---:|---:|
+| Halaman benar ditemukan | 17 | 19 | **19** | 19 | 19 |
+
+Chat membaca 8, supaya ada ruang di atas urutan ke-6.

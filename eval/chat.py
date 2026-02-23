@@ -28,7 +28,7 @@ def ask(question: dict) -> dict:
     """Satu pertanyaan lewat jalur yang sama dengan web."""
     found = []
 
-    def search_without_translation(topic, query, limit=5):
+    def search_without_translation(topic, query, limit=8):
         hits = original(topic, query, limit=30)
         found[:] = [hit for hit in hits if hit["file"] != TRANSLATION.get(question["type"])][:limit]
         return found
@@ -50,7 +50,7 @@ def ask(question: dict) -> dict:
     return {
         "id": question["id"],
         "type": question["type"],
-        "in_top5": right_page(question, found),
+        "found": right_page(question, found),
         "outside": outside,
         "cited": cited,
         "right_citation": cited and right_page(question, sources),
@@ -87,11 +87,11 @@ def main() -> None:
                     break
                 output.write(json.dumps(results[-1], ensure_ascii=False) + "\n")
                 time.sleep(4)  # batas gratis per menit
-        findable = [result for result in results if result["in_top5"]]
+        findable = [result for result in results if result["found"]]
         none = [result for result in results if result["type"] == "none"]
         times = sorted(result["seconds"] for result in results) or [0]
         print(f"\n{model}: {len(results)} dari {len(questions)} soal")
-        print(f"  halaman benar ada di 5 teratas : {len(findable)}")
+        print(f"  halaman benar ada di 8 teratas : {len(findable)}")
         print(f"  dari itu, dikutip dengan benar : {sum(r['right_citation'] for r in findable)}")
         print(f"  tanpa jawaban, diberi label    : {sum(r['outside'] for r in none)} dari {len(none)}")
         print(f"  kutipan di luar hasil pencarian: {sum(r['foreign'] for r in results)}")

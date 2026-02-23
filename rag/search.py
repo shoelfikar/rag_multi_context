@@ -242,7 +242,7 @@ def openrouter(texts: list[str], model: Model, attempts: int) -> list[list[float
     raise error
 
 
-def search(topic: str, query: str, limit: int = 5) -> list[dict]:
+def search(topic: str, query: str, limit: int = 8) -> list[dict]:
     """Potongan terdekat dari satu topik: text, file, location, pages, distance."""
     topics = list_topics()
     if topic not in topics:
