@@ -10,6 +10,7 @@ import os
 import sys
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 import numpy as np
 import pyarrow.parquet as parquet
@@ -23,10 +24,7 @@ TOP = 10
 SIZE = 1024
 BASE = "gemini"
 MODELS = {  # model dan harganya dalam dolar per 1 juta token, 23 Desember 2026
-    BASE: (
-        search.Model("google/gemini-embedding-2", SIZE, search.GEMINI.query, search.GEMINI.document, "google-vertex"),
-        0.20,
-    ),
+    BASE: (replace(search.GEMINI, dimensions=SIZE), 0),  # gratis, tetapi 1.000 per hari
     "qwen": (search.MODELS["qwen"], 0.01),
     "openai": (search.MODELS["openai"], 0.02),
 }

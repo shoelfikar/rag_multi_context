@@ -28,7 +28,7 @@ flowchart LR
 | Part | Built with |
 |---|---|
 | Reading documents | [Docling](https://github.com/docling-project/docling), Tesseract OCR |
-| Embeddings | Chosen per topic: Qwen3 Embedding 8B or OpenAI text-embedding-3-small through [OpenRouter](https://openrouter.ai/), or `gemini-embedding-2` on the free Gemini API, continued through OpenRouter when the daily quota is used up |
+| Embeddings | Chosen per topic: Qwen3 Embedding 8B or OpenAI text-embedding-3-small through [OpenRouter](https://openrouter.ai/), or `gemini-embedding-2` on the free Gemini API |
 | Storage | [LanceDB](https://github.com/lancedb/lancedb), and SQLite for the upload queue |
 | Answers | `gemini-3.1-flash-lite` (change it with `CHAT_MODEL` in `.env`) |
 | Backend | Python, Starlette |
@@ -45,7 +45,7 @@ You need:
 - Node.js
 - Tesseract with the `eng` language data, which also reads Indonesian. `tesseract --list-langs` should show it.
 - A [Gemini API key](https://aistudio.google.com/apikey)
-- Optional: an [OpenRouter API key](https://openrouter.ai/settings/keys) with credit, for the Qwen3 and OpenAI embedding models, and to continue with Gemini embeddings after the free quota. Requests go only to providers that do not store data.
+- Optional: an [OpenRouter API key](https://openrouter.ai/settings/keys) with credit, for the Qwen3 and OpenAI embedding models. Requests go only to providers that do not store data.
 
 ## Run it locally
 
@@ -125,7 +125,7 @@ The app is designed for one user on a trusted network. Do not expose it to the i
 
 ## Limits
 
-- The free Gemini tier used here allows 1,000 embeddings per day. Every chunk and every question in a topic that uses the Gemini embedding model takes one. When the quota runs out, uploads and questions continue with the same model through OpenRouter, which costs about $0.10 per 1,000 pages. The upload list shows when this happens. Without an OpenRouter key or credit, uploads wait and continue by themselves when the quota reopens.
+- The free Gemini tier used here allows 1,000 embeddings per day. Every chunk and every question in a topic that uses the Gemini embedding model takes one. When the quota runs out, questions in those topics stop, and uploads wait and continue by themselves. Both show when the quota reopens. Topics that use Qwen3 or OpenAI are not affected.
 - A Raspberry Pi 4 needs roughly 30 to 60 seconds per PDF page. Index large collections on a faster machine.
 - Chat history is not saved, and sessions end when the server restarts.
 - The embedding model of a topic cannot be changed after the topic is created.

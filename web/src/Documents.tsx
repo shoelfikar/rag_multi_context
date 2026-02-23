@@ -188,8 +188,7 @@ function Status({ doc }: { doc: Doc }) {
     case "done":
       return (
         <span className={line}>
-          <CircleCheck aria-hidden />
-          {doc.detail.includes("OpenRouter") ? "Siap ditanya, dilanjutkan lewat OpenRouter (berbayar)" : "Siap ditanya"}
+          <CircleCheck aria-hidden /> Siap ditanya
         </span>
       );
     case "queued":

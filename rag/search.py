@@ -3,9 +3,8 @@
 import json
 import os
 import time
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 
 import httpx2
@@ -36,10 +35,7 @@ class Model:
 
 OPENROUTER = "https://openrouter.ai/api/v1/embeddings"
 WIB = timezone(timedelta(hours=7))
-VERTEX = "google-vertex"
 SHORT_WAIT = 90  # detik; batas per menit terbuka sebelum ini, batas per hari biasanya tidak
-
-free_again = 0.0  # jam kuota embedding gratis Gemini terbuka lagi, menurut Google
 GEMINI = Model(
     "gemini-embedding-2", 768, "task: search result | query: {text}", "title: {title} | text: {text}"
 )
@@ -81,40 +77,32 @@ class GeminiError(ServiceError):
 
 
 class QuotaExceeded(GeminiError, MustWait):
-    message = "Kuota Gemini gratis sedang habis, jadi pertanyaan ini belum terjawab. Coba lagi nanti."
-    waiting = "Kuota Gemini habis, menunggu dicoba lagi"
-
     def __init__(self, detail: str, seconds: float = 60):
         super().__init__(detail)
         self.seconds = seconds
+        until = f"pukul {datetime.fromtimestamp(time.time() + seconds, WIB):%H.%M} WIB"
+        self.message = f"Kuota Gemini gratis habis sampai {until}, jadi pertanyaan ini belum terjawab."
+        self.waiting = f"Kuota Gemini habis, dilanjutkan {until}"
 
 
 class OpenRouterError(ServiceError):
     service = "OpenRouter"
     message = "OpenRouter menolak model topik ini. Penyebabnya ada di log server."
-    reason = "OpenRouter menolak permintaan"
-
-
-class KeyMissing(OpenRouterError):
-    reason = "key OpenRouter belum diisi"
 
 
 class CreditExhausted(OpenRouterError, MustWait):
     message = "Saldo OpenRouter habis, jadi pertanyaan ini belum terjawab. Isi saldonya, lalu coba lagi."
     waiting = "Saldo OpenRouter habis, menunggu diisi"
-    reason = "saldo OpenRouter habis"
 
 
 class RateLimited(OpenRouterError, MustWait):
     message = "OpenRouter sedang membatasi permintaan. Coba lagi sebentar lagi."
     waiting = "Permintaan dibatasi OpenRouter, menunggu dicoba lagi"
-    reason = "OpenRouter sedang membatasi permintaan"
 
 
 class OpenRouterDown(OpenRouterError, MustWait):
     message = "OpenRouter tidak bisa dihubungi. Coba lagi sebentar lagi."
     waiting = "OpenRouter tidak bisa dihubungi, menunggu dicoba lagi"
-    reason = "OpenRouter tidak bisa dihubungi"
 
 
 def connect() -> lancedb.DBConnection:
@@ -186,71 +174,36 @@ def retry_delay(error: errors.APIError) -> float:
 
 def embed(texts: list[str], model: Model, attempts: int = 6) -> list[list[float]]:
     """Satu embedding per teks. Teks harus sudah memakai awalan tugasnya."""
-    if not model.provider:
-        vectors = free_or_paid(texts, model, attempts)
-    elif model.provider == VERTEX:
-        vectors = vertex(texts, model, attempts)
-    else:
-        vectors = openrouter(texts, model, attempts)
+    vectors = (openrouter if model.provider else gemini_vectors)(texts, model, attempts)
     if [len(vector) for vector in vectors] != [model.dimensions] * len(texts):
         sizes = sorted({len(vector) for vector in vectors})
         raise ServiceError(f"{model.key}: {len(vectors)} embedding berukuran {sizes} untuk {len(texts)} teks")
     return vectors
 
 
-def paying(model: Model) -> bool:
-    """Apakah embedding Gemini langsung sedang dilanjutkan lewat jalur berbayar."""
-    return not model.provider and time.time() < free_again
-
-
-def free_or_paid(texts: list[str], model: Model, attempts: int) -> list[list[float]]:
-    """Gemini gratis, atau model yang sama lewat OpenRouter selama kuotanya habis.
-
-    Vektor kedua jalur sama persis, jadi catatan model dan cache tidak berubah.
-    """
-    global free_again
+def gemini_vectors(texts: list[str], model: Model, attempts: int) -> list[list[float]]:
     waits = attempts - 2  # pertanyaan (2 percobaan) tidak menunggu batas per menit
-    while not paying(model):
+    while True:
         try:
-            return gemini_vectors(texts, model, attempts)
+            # Tanpa 429: mengulang kuota harian yang habis hanya membuang 2,5 menit.
+            with gemini(attempts, http_status_codes=[408, 500, 502, 503, 504]) as client:
+                response = client.models.embed_content(
+                    model=model.name,
+                    # List string digabung diam-diam menjadi satu embedding, jadi pakai Content.
+                    contents=[types.Content(parts=[types.Part(text=text)]) for text in texts],
+                    config=types.EmbedContentConfig(output_dimensionality=model.dimensions),
+                )
+            return [embedding.values for embedding in response.embeddings]
         except QuotaExceeded as full:
             if full.seconds > SHORT_WAIT or waits <= 0:
-                print(full, flush=True)
-                free_again = time.time() + full.seconds
-                break
+                raise
             waits -= 1
             time.sleep(full.seconds)
-    try:
-        return vertex(texts, replace(model, name=f"google/{model.name}", provider=VERTEX), attempts)
-    except OpenRouterError as closed:
-        until = f"sampai pukul {datetime.fromtimestamp(free_again, WIB):%H.%M} WIB, dan {closed.reason}"
-        both = QuotaExceeded(f"Kuota Gemini habis {until}: {closed}", free_again - time.time())
-        both.waiting = f"Kuota Gemini habis {until}"
-        both.message = f"Kuota Gemini gratis habis {until}, jadi pertanyaan ini belum terjawab."
-        raise both from closed
-
-
-def vertex(texts: list[str], model: Model, attempts: int) -> list[list[float]]:
-    # Vertex hanya menerima satu teks; lebih dari itu dijawab 404 "No allowed providers".
-    with ThreadPoolExecutor(16) as pool:
-        return [v for [v] in pool.map(lambda text: openrouter([text], model, attempts), texts)]
-
-
-def gemini_vectors(texts: list[str], model: Model, attempts: int) -> list[list[float]]:
-    # Tanpa 429: kuota habis diurus free_or_paid, dan mengulangnya di sini membuang 2,5 menit.
-    with gemini(attempts, http_status_codes=[408, 500, 502, 503, 504]) as client:
-        response = client.models.embed_content(
-            model=model.name,
-            # List string digabung diam-diam menjadi satu embedding, jadi pakai Content.
-            contents=[types.Content(parts=[types.Part(text=text)]) for text in texts],
-            config=types.EmbedContentConfig(output_dimensionality=model.dimensions),
-        )
-    return [embedding.values for embedding in response.embeddings]
 
 
 def openrouter(texts: list[str], model: Model, attempts: int) -> list[list[float]]:
     if not os.environ.get("OPENROUTER_API_KEY"):
-        raise KeyMissing("OPENROUTER_API_KEY kosong di .env")
+        raise OpenRouterError("OPENROUTER_API_KEY kosong di .env")
     request = {
         "model": model.name,
         "input": texts,

@@ -184,13 +184,13 @@ export const states: State[] = [
         model: "qwen",
         documents: [
           doc("sdsn-uu-perpajakan-djp.pdf", "running", "Membaca halaman", 37, 426),
-          doc("uu-10-2020-bea-meterai.pdf", "running", "Membuat embedding lewat OpenRouter (berbayar)", 60, 74),
+          doc("uu-10-2020-bea-meterai.pdf", "running", "Membuat embedding", 60, 74),
           doc("uu-12-1985-pajak-bumi-bangunan.pdf", "queued"),
-          doc("uu-14-2002-pengadilan-pajak.pdf", "queued", "Kuota Gemini habis sampai pukul 15.00 WIB, dan saldo OpenRouter habis"),
+          doc("uu-14-2002-pengadilan-pajak.pdf", "queued", "Kuota Gemini habis, dilanjutkan pukul 15.00 WIB"),
           doc("uu-9-2017-financial-information-access-en.pdf", "queued", "Saldo OpenRouter habis, menunggu diisi"),
           doc("rusak.pdf", "failed", "Failed to load document (PDFium: Data format error)."),
           doc("uu-19-1997-penagihan-pajak-surat-paksa.pdf", "missing"),
-          doc("uu-7-2021-harmonisasi-peraturan-perpajakan.pdf", "done", "77 potongan, dilanjutkan lewat OpenRouter (berbayar)"),
+          doc("uu-7-2021-harmonisasi-peraturan-perpajakan.pdf"),
         ],
       },
       imigrasi,
@@ -274,7 +274,7 @@ export const states: State[] = [
         events: [
           {
             type: "error",
-            message: "Kuota Gemini gratis habis sampai pukul 15.00 WIB, dan saldo OpenRouter habis, jadi pertanyaan ini belum terjawab.",
+            message: "Kuota Gemini gratis habis sampai pukul 15.00 WIB, jadi pertanyaan ini belum terjawab.",
           },
         ],
       },

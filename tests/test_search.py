@@ -169,12 +169,6 @@ def test_openrouter_request_is_pinned_to_one_provider_without_retention(openrout
     }
 
 
-def test_vertex_gets_one_text_per_request(openrouter):
-    openrouter.replies += [vectors((0, [1.0, 0.0]))] * 3
-    assert len(search.embed(["a", "b", "c"], replace(ROUTED, provider="google-vertex"))) == 3
-    assert sorted(body["input"] for _, body in openrouter.requests) == [["a"], ["b"], ["c"]]
-
-
 @pytest.mark.parametrize("reply", [vectors((0, [1.0, 0.0])), vectors((0, [1.0]), (1, [1.0])), (200, {"data": []})])
 def test_wrong_number_or_size_of_vectors_is_refused(openrouter, reply):
     openrouter.replies.append(reply)
@@ -281,52 +275,27 @@ def gemini(monkeypatch):
     return SimpleNamespace(replies=replies, calls=fake_client(monkeypatch, answer))
 
 
-def paid_reply():
-    return vectors((0, [2.0] * 768))
-
-
-def test_daily_quota_continues_through_openrouter_until_it_reopens(gemini, openrouter, clock):
+def test_daily_quota_stops_at_once_and_says_when_it_reopens(gemini, openrouter, clock):
     gemini.replies.append(quota_error("19081s"))
-    openrouter.replies += [paid_reply(), paid_reply()]
-    assert search.embed(["a"], search.GEMINI) == [[2.0] * 768]
-    assert search.paying(search.GEMINI) and not search.paying(ROUTED)
-    # Sesudah itu Gemini tidak ditanya lagi, dan modelnya tetap sama.
-    assert search.embed(["b"], search.GEMINI, attempts=2) == [[2.0] * 768]
-    assert len(gemini.calls) == 1 and clock.slept == []
-    for _, request in openrouter.requests:
-        assert request["model"] == "google/gemini-embedding-2" and request["dimensions"] == 768
-        assert request["provider"] == {"only": ["google-vertex"], "allow_fallbacks": False, "zdr": True}
-
-    clock.time += 19081
-    assert search.embed(["c"], search.GEMINI) == [[1.0] * 768]
-    assert not search.paying(search.GEMINI) and len(openrouter.requests) == 2
+    with pytest.raises(search.QuotaExceeded) as full:
+        search.embed(["a"], search.GEMINI)
+    assert full.value.seconds == 19081 and "pukul 15.00 WIB" in full.value.message
+    assert full.value.waiting == "Kuota Gemini habis, dilanjutkan pukul 15.00 WIB"
+    # Model topik Gemini tidak pernah diminta ke OpenRouter.
+    assert len(gemini.calls) == 1 and clock.slept == [] and openrouter.requests == []
 
 
-def test_short_limit_is_waited_out_by_uploads_but_not_by_questions(gemini, openrouter, clock):
+def test_short_limit_is_waited_out_by_uploads_but_not_by_questions(gemini, clock):
     gemini.replies.append(quota_error("37s"))
     assert search.embed(["a"], search.GEMINI) == [[1.0] * 768]
-    assert clock.slept == [37] and openrouter.requests == []
+    assert clock.slept == [37]
 
     gemini.replies.append(quota_error("37s"))
-    openrouter.replies.append(paid_reply())
-    assert search.embed(["a"], search.GEMINI, attempts=2) == [[2.0] * 768]
+    with pytest.raises(search.QuotaExceeded):
+        search.embed(["a"], search.GEMINI, attempts=2)
     assert clock.slept == [37]
 
 
-@pytest.mark.parametrize(
-    ("reply", "reason"),
-    [
-        (error(402), "saldo OpenRouter habis"),
-        (None, "key OpenRouter belum diisi"),
-    ],
-)
-def test_both_paths_closed_says_why_and_until_when(gemini, openrouter, clock, monkeypatch, reply, reason):
-    gemini.replies.append(quota_error("19081s"))
-    if reply:
-        openrouter.replies.append(reply)
-    else:
-        monkeypatch.delenv("OPENROUTER_API_KEY")
-    with pytest.raises(search.QuotaExceeded) as closed:
-        search.embed(["a"], search.GEMINI)
-    assert closed.value.waiting == f"Kuota Gemini habis sampai pukul 15.00 WIB, dan {reason}"
-    assert reason in closed.value.message and closed.value.seconds == 19081
+def test_openrouter_only_offers_the_two_chosen_models():
+    routed = {model.name for model in search.MODELS.values() if model.provider}
+    assert routed == {"qwen/qwen3-embedding-8b", "openai/text-embedding-3-small"}
