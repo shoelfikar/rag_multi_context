@@ -1,4 +1,4 @@
-import { ArrowUp, BookX, CircleAlert, FileText, FileUp, LoaderCircle, SquarePen, X } from "lucide-react";
+import { ArrowUp, Ban, BookX, CircleAlert, FileText, FileUp, LoaderCircle, SquarePen, X } from "lucide-react";
 import {
   createContext,
   type FormEvent,
@@ -11,12 +11,13 @@ import {
   useState,
 } from "react";
 import Markdown from "react-markdown";
-import { ask, message, type Source, type Topic } from "./api";
+import { ask, type ChatEvent, message, type Source, type Topic } from "./api";
 import { Button } from "./components/button";
 
 type Turn = {
   question: string;
   answer: string;
+  relevant?: Extract<ChatEvent, { type: "scope" }>["relevant"];
   outside: boolean;
   cited: boolean;
   sources: Source[];
@@ -60,7 +61,7 @@ export function Chat({ topic, ready, hidden, onUpload }: Props) {
     const asked = question.trim();
     if (!asked || waiting) return;
     const history = turns
-      .filter((turn) => turn.state === "done")
+      .filter((turn) => turn.state === "done" && turn.answer)
       .slice(-3)
       .map(({ question, answer }) => ({ question, answer }));
     let turn: Turn = {
@@ -80,7 +81,8 @@ export function Chat({ topic, ready, hidden, onUpload }: Props) {
     setQuestion("");
     try {
       for await (const event of ask(topic.name, asked, history)) {
-        if (event.type === "outside") change({ outside: true });
+        if (event.type === "scope") change({ relevant: event.relevant });
+        else if (event.type === "outside") change({ outside: true });
         else if (event.type === "text") change({ answer: turn.answer + event.text });
         else if (event.type === "sources") change({ cited: event.cited, sources: event.sources });
         else if (event.type === "error") change({ state: "failed", error: event.message });
@@ -111,6 +113,7 @@ export function Chat({ topic, ready, hidden, onUpload }: Props) {
                   {turn.question}
                 </h3>
                 <Answer
+                  topic={topic.name}
                   turn={turn}
                   shown={shown}
                   onShow={(source, button) => {
@@ -224,9 +227,14 @@ function Empty({ topic, ready, onUpload }: Pick<Props, "topic" | "ready" | "onUp
   );
 }
 
-type AnswerProps = { turn: Turn; shown: Source | null; onShow: (source: Source, button: HTMLElement) => void };
+type AnswerProps = {
+  topic: string;
+  turn: Turn;
+  shown: Source | null;
+  onShow: (source: Source, button: HTMLElement) => void;
+};
 
-const Sources = createContext<{ sources: Source[] } & Omit<AnswerProps, "turn">>(null!);
+const Sources = createContext<{ sources: Source[] } & Omit<AnswerProps, "topic" | "turn">>(null!);
 
 type SourceButtonProps = { number: string; label?: string; className: string; children: ReactNode };
 
@@ -261,7 +269,18 @@ function Cite({ href, children }: { href?: string; children?: ReactNode }) {
   );
 }
 
-function Answer({ turn, shown, onShow }: AnswerProps) {
+function Answer({ topic, turn, shown, onShow }: AnswerProps) {
+  if (turn.relevant === "greeting") return <p className="mt-5">Halo. Tanyakan apa saja seputar topik {topic}.</p>;
+  if (turn.relevant === "none")
+    return (
+      <p className="mt-5 flex gap-2.5 rounded-xl border p-4 text-muted-foreground">
+        <Ban className="mt-1 size-4 shrink-0 text-foreground" aria-hidden />
+        <span>
+          <strong className="font-semibold text-foreground">Tidak relevan dengan topik {topic}.</strong> Pertanyaan ini
+          tidak dijawab. Tanyakan hal yang berhubungan dengan topik ini.
+        </span>
+      </p>
+    );
   return (
     <div className={turn.outside ? "mt-5 rounded-xl border border-dashed border-muted-foreground p-4" : "mt-5"}>
       {turn.outside && (
@@ -270,6 +289,15 @@ function Answer({ turn, shown, onShow }: AnswerProps) {
           <span>
             <strong className="font-semibold text-foreground">Bukan dari dokumen.</strong> Jawabannya tidak ditemukan di
             topik ini. Yang berikut dari pengetahuan umum Gemini, jadi periksa lagi.
+          </span>
+        </p>
+      )}
+      {turn.relevant === "part" && (
+        <p className="mb-4 flex gap-2.5 text-sm text-muted-foreground">
+          <Ban className="mt-0.5 size-4 shrink-0 text-foreground" aria-hidden />
+          <span>
+            <strong className="font-semibold text-foreground">Sebagian tidak dijawab.</strong> Bagian pertanyaan yang
+            tidak relevan dengan topik {topic} dilewati.
           </span>
         </p>
       )}

@@ -3,6 +3,7 @@
 Pakai: python web/e2e/server.py <folder kosong> (dijalankan oleh playwright.config.ts)
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -24,14 +25,17 @@ subprocess.run(
 )  # fmt: skip
 
 
-def fake_generate(system, messages):
-    if system == chat.GROUNDED:
+def fake_generate(system, messages, schema=None):
+    if schema:
+        question = messages[-1][1].split("<pertanyaan>\n")[1].split("\n</pertanyaan>")[0]
+        related = "Python" not in question
+        reply = {"subject": question, "relevant": question if related else "", "other": not related, "greeting": False}
+        yield json.dumps(reply)
+    elif system == chat.GROUNDED:
         found = "permata zamrud" in messages[-1][1].split("Pertanyaan:")[0]
         yield from ["Kuncinya disimpan ", "di **laci hijau** [", "1]."] if found else [chat.NOT_FOUND]
     elif system == chat.GENERAL:
         yield "Kunci biasanya disimpan di dekat pintu.<img src=x onerror=document.title='xss'>"
-    else:
-        yield messages[-1][1]
 
 
 search.embed, chat.generate, chat.MAX_DISTANCE = (

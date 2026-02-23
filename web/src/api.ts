@@ -8,6 +8,8 @@ export type Doc = {
 export type Topic = { name: string; model: string; documents: Doc[] };
 export type Source = { number: number; file: string; location: string; text: string };
 export type ChatEvent =
+  /** Hasil saringan topik: tidak relevan sama sekali, sebagian, atau hanya sapaan. */
+  | { type: "scope"; relevant: "none" | "part" | "greeting" }
   | { type: "outside" }
   | { type: "text"; text: string }
   | { type: "sources"; cited: boolean; sources: Source[] }

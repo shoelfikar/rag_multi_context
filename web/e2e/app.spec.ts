@@ -156,6 +156,13 @@ test("dari topik baru sampai jawaban bersumber, tanpa mouse", async ({ page }, i
   await accessible(page);
   await page.screenshot({ path: info.outputPath("bukan-dari-dokumen.png") });
 
+  // Pertanyaan di luar topik ditolak, tanpa isi jawabannya.
+  await area.getByRole("textbox", { name: `Pertanyaan untuk ${other}` }).fill("Bagaimana kode looping Python?");
+  await page.keyboard.press("Enter");
+  const refused = area.getByRole("article").last();
+  await expect(refused).toContainText(`Tidak relevan dengan topik ${other}.`);
+  await expect(refused).not.toContainText("Kunci biasanya");
+
   await expect(page).toHaveTitle("Rak Dokumen");
   expect(problems).toEqual([]);
 });

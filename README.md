@@ -9,7 +9,8 @@ A self-hosted knowledge base for separate topics. Upload documents to a topic, a
 - **Isolated topics.** Each topic has its own folder and its own database table. A question searches one topic only, and the server never guesses which one.
 - **Cross-language search.** Ask in Indonesian about an English document, or the other way round.
 - **Checkable answers.** Click a citation to read the exact passage next to the answer. The backend removes any citation that is not in the search results.
-- **Honest fallback.** When a topic does not contain the answer, the reply comes from the model's general knowledge and is clearly labelled as not from your documents.
+- **Stays on topic.** Questions that have nothing to do with the topic are refused. If only part of a question belongs to the topic, only that part is answered.
+- **Honest fallback.** When a question fits the topic but its documents do not contain the answer, the reply comes from the model's general knowledge and is clearly labelled as not from your documents.
 - **Many formats.** PDF (including scans), Word, Excel, PowerPoint, Markdown and HTML.
 - **Small enough for a Raspberry Pi 4.** Uploads are queued and processed in the background, one file at a time.
 
@@ -137,7 +138,7 @@ The app is designed for one user on a trusted network. Do not expose it to the i
 uv run pytest
 ```
 
-The browser tests start their own server with a fake Gemini, so they need no API key. They cover the full upload-to-answer flow and 30 screen states, including accessibility and content security policy checks. Point `E2E_BROWSER` to an installed Chromium-based browser:
+The browser tests start their own server with a fake Gemini, so they need no API key. They cover the full upload-to-answer flow and 33 screen states, including accessibility and content security policy checks. Point `E2E_BROWSER` to an installed Chromium-based browser:
 
 ```bash
 cd web

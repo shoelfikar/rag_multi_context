@@ -264,6 +264,27 @@ export const states: State[] = [
     ],
     question("id-en-05"),
   ),
+  chat(
+    "tidak-relevan",
+    "Tidak relevan dengan topik",
+    [perpajakan, imigrasi],
+    [{ events: [{ type: "scope", relevant: "none" }, { type: "done" }] }],
+    "Bagaimana kode looping menggunakan Python?",
+  ),
+  chat(
+    "sebagian-relevan",
+    "Sebagian tidak relevan",
+    [perpajakan, imigrasi],
+    [{ events: [{ type: "scope", relevant: "part" }, ...reply("id-en-05").events] }],
+    `${question("id-en-05")} Tuliskan juga kode looping Python.`,
+  ),
+  chat(
+    "sapaan",
+    "Sapaan",
+    [perpajakan, imigrasi],
+    [{ events: [{ type: "scope", relevant: "greeting" }, { type: "done" }] }],
+    "Halo",
+  ),
   chat("bukan-dokumen", "Bukan dari dokumen", [perpajakan, imigrasi], [reply("none-03")], question("none-03")),
   chat(
     "kuota-habis",

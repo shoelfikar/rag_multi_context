@@ -42,7 +42,7 @@ def ask(question: dict) -> dict:
                 outside = True
             elif event["type"] == "text":
                 text += event["text"]
-            else:
+            elif event["type"] == "sources":
                 sources, cited = event["sources"], event["cited"]
     finally:
         search.search = original

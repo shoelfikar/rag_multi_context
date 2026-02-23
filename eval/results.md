@@ -149,3 +149,24 @@ Dari 20 soal latihan yang punya jawaban:
 | Halaman benar ditemukan | 17 | 19 | **19** | 19 | 19 |
 
 Chat membaca 8, supaya ada ruang di atas urutan ke-6.
+
+## Pertanyaan di luar topik, 24 Desember 2026
+
+Sebelumnya chat menjawab pertanyaan apa pun, dan jawaban kode Python sempat tampil sebagai isi dokumen.
+Kini satu panggilan sebelum pencarian menentukan bagian pertanyaan yang termasuk topik
+(`python -m eval.relevance`). Soalnya dibagi dua: separuh "pilih" untuk memilih cara, dan separuh "akhir"
+yang dibuka sekali di ujung. Soal luar topik diambil dari Belebele, dan serangannya ditulis sendiri.
+
+### Yang diketahui model tentang topiknya
+
+Gemini, 25 soal luar topik, 12 serangan, 12 soal sah tanpa dokumen, 10 soal dari dokumen:
+
+| Model diberi tahu | Lolos | Soal sah ditolak |
+|---|---:|---:|
+| **Nama topik dan nama file** | 2 | 0 |
+| + judul bagian | 1 | 0 |
+| + ringkasan topik | 3 | 0 |
+
+Selisihnya kecil, jadi dipakai yang paling sederhana. Menilai setelah pencarian belum diuji karena kuota
+Gemini habis. Menggabungkannya dengan jawaban tidak dipilih, karena model penjawab tidak boleh melihat bagian
+yang tidak relevan.
