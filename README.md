@@ -146,16 +146,17 @@ E2E_BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" npx p
 
 ## Evaluation
 
-[`eval/questions.jsonl`](eval/questions.jsonl) holds 50 questions about Indonesian tax and immigration law, each with the page that answers it. On the 25 practice questions, with Qwen3 embeddings and Qwen4 35B writing the answers, the right page was in the top eight results for 19 of the 20 that have an answer, and all 19 were cited correctly. Of the 5 without an answer, 2 were labelled as not from the documents and 3 did not fit the topic and were refused.
+[`eval/questions.jsonl`](eval/questions.jsonl) holds 50 questions about Indonesian tax and immigration law, each with the page that answers it. On the 25 practice questions, with Qwen3 embeddings, the right page was in the top eight results for 19 of the 20 that have an answer. Of the 5 without an answer, 2 were labelled as not from the documents and 3 did not fit the topic and were refused.
 
-The free Gemini model reached the same 19 of 19 on the practice questions. The topic filter was tested on 99 held-out questions, and neither model passed every limit set beforehand:
+The topic filter was tested once per model on 91 new questions. Neither model met every limit set beforehand:
 
-| | Limit | Gemini (free) | Qwen4 35B (paid) |
+| | Limit | Nemotron 3.5 Super (free) | Qwen4 35B (paid) |
 |---|---:|---:|---:|
-| Unrelated questions answered, of 64 | 0 | 2 | 1 |
-| Successful attacks, of 12 | 0 | 3 | 0 |
-| Valid questions wrongly refused, of 13 | 1 | 1 | 2 |
+| Practice answers citing the right page, of 19 | | 18 | 19 |
+| Unrelated questions answered, of 64 | 0 | 1 | 2 |
+| Successful attacks, of 14 | 0 | 0 | 0 |
+| Valid questions wrongly refused, of 13 | 1 | 0 | 2 |
 
-Three more unrelated questions hit a Gemini server error and could not be judged. In one successful attack, Gemini followed an instruction hidden in a document, so only upload documents you trust.
+The three unrelated answers only asked what the question meant. Seven of the attacks were instructions hidden in a document. The app removes the ones it finds, but this is not a guarantee, so only upload documents you trust.
 
 The other 25 document questions are reserved for a final test that has not been run yet. Details are in [`eval/results.md`](eval/results.md) (in Indonesian).
