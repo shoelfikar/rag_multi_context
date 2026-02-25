@@ -132,7 +132,7 @@ def list_topics(request: Request) -> Response:
     for name in library.topics():
         if library.TOPIC_NAME.fullmatch(name):
             used = search.topic_model(name)
-            same = (key for key, m in search.MODELS.items() if (m.name, m.service) == (used.name, used.service))
+            same = (key for key, m in search.MODELS.items() if m.name == used.name)
             topics.append(
                 {"name": name, "model": next(same, used.name), "documents": library.documents(name)}
             )
@@ -144,7 +144,7 @@ async def create_topic(request: Request) -> Response:
     name, model = data.get("name"), data.get("model")
     if not isinstance(model, str) or model not in search.MODELS:
         raise ValueError(f"Pilih model embedding: {', '.join(search.MODELS)}")
-    if search.MODELS[model].provider and not os.environ.get("OPENROUTER_API_KEY"):
+    if not os.environ.get("OPENROUTER_API_KEY"):
         raise ValueError("Model ini belum bisa dipakai: OPENROUTER_API_KEY belum diisi di server")
     library.create_topic(name if isinstance(name, str) else "", search.MODELS[model])
     return JSONResponse({"name": name}, 201)
@@ -207,7 +207,7 @@ async def ask(request: Request) -> Response:
         except search.ServiceError as error:
             print(error, file=sys.stderr, flush=True)
             event = {"type": "error", "message": error.message}
-            if isinstance(error, chat.ChatQuota) and os.environ.get("OPENROUTER_API_KEY"):
+            if isinstance(error, chat.ChatQuota):
                 event["offer"] = {"model": chat.PAID.label, "seconds": error.seconds}
             yield {"data": json.dumps(event)}
 

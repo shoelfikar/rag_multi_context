@@ -1,4 +1,4 @@
-"""Bandingkan model embedding dengan Gemini: nDCG@10 pada soal umum, lalu soal latihan sendiri.
+"""Bandingkan model embedding dengan Qwen3 8B: nDCG@10 pada soal umum, lalu soal latihan sendiri.
 
 Pakai: uv run --env-file .env python -m eval.bench <batas dolar> [<model> ...]
 Batas 0 hanya menghitung biayanya. Embedding tersimpan di data/bench, jadi bisa dilanjutkan.
@@ -10,7 +10,6 @@ import os
 import sys
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 
 import numpy as np
 import pyarrow.parquet as parquet
@@ -20,12 +19,10 @@ from eval import run
 from rag import ingest, search
 
 TOP = 10
-# Ukuran yang sama untuk semua model, supaya ukuran indeks dan waktu cari di homelab juga sama.
-SIZE = 1024
-BASE = "gemini"
+BASE = "qwen"
+# Ukurannya sama untuk semua model, supaya ukuran indeks dan waktu cari di homelab juga sama.
 MODELS = {  # model dan harganya dalam dolar per 1 juta token, 23 Desember 2026
-    BASE: (replace(search.GEMINI, dimensions=SIZE), 0),  # gratis, tetapi 1.000 per hari
-    "qwen": (search.MODELS["qwen"], 0.01),
+    BASE: (search.MODELS["qwen"], 0.01),
     "openai": (search.MODELS["openai"], 0.02),
 }
 

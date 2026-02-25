@@ -8,16 +8,11 @@ import time
 from rag import ingest, library, search
 
 
-def run_next(paused: dict[str, float]) -> bool:
-    """Proses satu file. False kalau tidak ada yang bisa diproses sekarang.
-
-    `paused` mencatat sampai kapan sebuah layanan ditunggu, supaya topik dengan layanan lain tetap jalan.
-    """
-    waiting = {service for service, until in paused.items() if until > time.time()}
-    skip = [t for t in search.list_topics() if search.topic_model(t).service in waiting] if waiting else []
-    job = library.claim(skip)
+def run_next() -> float:
+    """Proses satu file. Hasilnya detik sampai antrean diperiksa lagi."""
+    job = library.claim()
     if job is None:
-        return False
+        return 2
     number = job["id"]
 
     def progress(stage: str, done: int, total: int) -> None:
@@ -27,21 +22,19 @@ def run_next(paused: dict[str, float]) -> bool:
         count = ingest.ingest_file(job["topic"], job["file"], progress)
     except search.MustWait as error:
         print(error, flush=True)
-        paused[error.service] = time.time() + error.seconds
         library.update(number, state="queued", detail=error.waiting, attempts=0)
+        return error.seconds  # semua topik memakai OpenRouter, jadi file lain juga akan tertahan
     except Exception as error:  # satu file rusak tidak boleh menghentikan file berikutnya
         library.update(number, state="failed", detail=ingest.reason(error))
     else:
         library.update(number, state="done", detail=f"{count} potongan")
-    return True
+    return 0
 
 
 def main() -> None:
     library.recover()
-    paused: dict[str, float] = {}
     while True:
-        if not run_next(paused):
-            time.sleep(2)
+        time.sleep(run_next())
 
 
 if __name__ == "__main__":

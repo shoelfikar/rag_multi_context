@@ -1,4 +1,4 @@
-"""Server untuk Playwright: web, worker, dan Docling asli, dengan Gemini palsu.
+"""Server untuk Playwright: web, worker, dan Docling asli, dengan model AI palsu.
 
 Pakai: python web/e2e/server.py <folder kosong> (dijalankan oleh playwright.config.ts)
 """

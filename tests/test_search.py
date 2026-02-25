@@ -1,12 +1,11 @@
 import json
-import socket
 from dataclasses import replace
-from types import SimpleNamespace
 
 import pytest
-from conftest import quota_error
 
 from rag import ingest, library, search
+
+real_embed = search.embed
 
 SECRETS = {
     "perpajakan": "Kucing ungu membayar pajak di bulan purnama.",
@@ -24,7 +23,7 @@ def topics(write):
 
 @pytest.mark.parametrize("topic", ["", "tidakada", "../imigrasi", "Imigrasi", "imigrasi ", "imigrasi.lance", None])
 def test_unknown_topic_is_refused_with_the_list(topics, topic, monkeypatch):
-    monkeypatch.setattr(search, "embed", lambda *_: pytest.fail("tidak boleh memanggil Gemini"))
+    monkeypatch.setattr(search, "embed", lambda *_: pytest.fail("tidak boleh memanggil OpenRouter"))
     with pytest.raises(search.UnknownTopic, match="imigrasi, perpajakan, resep"):
         search.search(topic, "paspor")
 
@@ -43,8 +42,8 @@ def test_topics_never_leak(topics, home):
 
 def test_each_topic_is_searched_with_the_model_that_indexed_it(write):
     """Dimensinya sama, jadi model yang tertukar tidak menimbulkan error, hanya hasil yang ngawur."""
-    other = search.Model("model-lain", search.GEMINI.dimensions, "tanya: {text}", "isi: {title} {text}")
-    library.create_topic("lama")
+    first, other = (search.Model(name, 1024, "tanya: {text}", "isi: {title} {text}") for name in ("satu", "dua"))
+    library.create_topic("lama", first)
     library.create_topic("baru", other)
     for topic in ("lama", "baru"):
         for name, secret in SECRETS.items():
@@ -56,11 +55,13 @@ def test_each_topic_is_searched_with_the_model_that_indexed_it(write):
     assert search.model_of(search.connect().open_table("baru")) == other
 
 
-def test_table_without_a_record_belongs_to_gemini(topics):
+def test_topic_indexed_with_a_retired_model_says_so(topics, monkeypatch, openrouter):
+    monkeypatch.setattr(search, "embed", real_embed)
     table = search.connect().open_table("resep")
     search.connect().create_table("sebelumnya", table.to_arrow().replace_schema_metadata(None))
-    assert search.model_of(search.connect().open_table("sebelumnya")) == search.GEMINI
-    assert SECRETS["resep"] in search.search("sebelumnya", SECRETS["resep"])[0]["text"]
+    with pytest.raises(search.RetiredModel) as retired:
+        search.search("sebelumnya", SECRETS["resep"])
+    assert "Buat topik baru" in retired.value.message and openrouter.requests == []
 
 
 def test_leftover_index_blocks_a_new_topic_with_that_name(topics, documents):
@@ -75,46 +76,6 @@ def test_result_has_text_file_and_location(topics):
     assert SECRETS["imigrasi"] in hit["text"]
     assert (hit["file"], hit["location"]) == ("a.md", "bagian Rahasia")
     assert set(hit) == {"text", "file", "location", "pages", "distance"}
-
-
-def fake_client(monkeypatch, vectors_for):
-    calls = []
-
-    def embed_content(**kwargs):
-        calls.append(kwargs)
-        vectors = vectors_for(kwargs["contents"])
-        return SimpleNamespace(embeddings=[SimpleNamespace(values=v) for v in vectors])
-
-    monkeypatch.setenv("GEMINI_API_KEY", "tes")
-    monkeypatch.setattr(
-        search.genai, "Client", lambda **_: SimpleNamespace(models=SimpleNamespace(embed_content=embed_content))
-    )
-    return calls
-
-
-def test_embed_sends_each_text_as_its_own_content(monkeypatch):
-    calls = fake_client(monkeypatch, lambda contents: [[1.0] * 768] * len(contents))
-    assert len(search.embed(["a", "b", "c"], search.GEMINI)) == 3
-    assert [content.parts[0].text for content in calls[0]["contents"]] == ["a", "b", "c"]
-
-
-def test_embed_refuses_a_merged_embedding(monkeypatch):
-    fake_client(monkeypatch, lambda contents: [[1.0] * 768])
-    with pytest.raises(search.ServiceError, match=r"1 embedding berukuran \[768\] untuk 2 teks"):
-        search.embed(["a", "b"], search.GEMINI)
-
-
-def test_silent_gemini_is_given_up(monkeypatch):
-    """Server yang menerima sambungan tetapi tidak pernah menjawab."""
-    with socket.create_server(("127.0.0.1", 0)) as server:
-        monkeypatch.setenv("GEMINI_API_KEY", "palsu")
-        monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", f"http://127.0.0.1:{server.getsockname()[1]}")
-        real = search.types.HttpOptions
-        monkeypatch.setattr(
-            search.types, "HttpOptions", lambda **options: real(**options | {"timeout": options["timeout"] // 200})
-        )
-        with pytest.raises(search.GeminiError, match="tidak bisa dihubungi"):
-            search.embed(["a"], search.GEMINI, attempts=1)
 
 
 ROUTED = search.Model("pabrik/model", 2, "{text}", "{title} {text}", "penyedia/bf16")
@@ -191,57 +152,8 @@ def test_saved_embeddings_are_kept_apart():
         assert ingest.embedding_key("teks", replace(ROUTED, **change)) != base
 
 
-# --- Kuota gratis Gemini habis ---
-
-
-@pytest.fixture
-def clock(monkeypatch):
-    """Jam tiruan, mulai pukul 09.41.59 WIB saat error di atas direkam."""
-    now = SimpleNamespace(time=1_798_080_119.0, slept=[])
-
-    def sleep(seconds):
-        now.slept.append(seconds)
-        now.time += seconds
-
-    monkeypatch.setattr(search.time, "time", lambda: now.time)
-    monkeypatch.setattr(search.time, "sleep", sleep)
-    return now
-
-
-@pytest.fixture
-def gemini(monkeypatch):
-    """Gemini langsung yang menjawab dari `replies`; kalau kosong, selalu berhasil."""
-    replies = []
-
-    def answer(contents):
-        if replies:
-            raise replies.pop(0)
-        return [[1.0] * 768] * len(contents)
-
-    return SimpleNamespace(replies=replies, calls=fake_client(monkeypatch, answer))
-
-
-def test_daily_quota_stops_at_once_and_says_when_it_reopens(gemini, openrouter, clock):
-    gemini.replies.append(quota_error("19081s"))
-    with pytest.raises(search.QuotaExceeded) as full:
-        search.embed(["a"], search.GEMINI)
-    assert full.value.seconds == 19081 and "pukul 15.00 WIB" in full.value.message
-    assert full.value.waiting == "Kuota Gemini habis, dilanjutkan pukul 15.00 WIB"
-    # Model topik Gemini tidak pernah diminta ke OpenRouter.
-    assert len(gemini.calls) == 1 and clock.slept == [] and openrouter.requests == []
-
-
-def test_short_limit_is_waited_out_by_uploads_but_not_by_questions(gemini, clock):
-    gemini.replies.append(quota_error("37s"))
-    assert search.embed(["a"], search.GEMINI) == [[1.0] * 768]
-    assert clock.slept == [37]
-
-    gemini.replies.append(quota_error("37s"))
-    with pytest.raises(search.QuotaExceeded):
-        search.embed(["a"], search.GEMINI, attempts=2)
-    assert clock.slept == [37]
-
-
-def test_openrouter_only_offers_the_two_chosen_models():
-    routed = {model.name for model in search.MODELS.values() if model.provider}
-    assert routed == {"qwen/qwen3-embedding-8b", "openai/text-embedding-3-small"}
+def test_only_the_two_chosen_models_are_offered():
+    assert {model.name for model in search.MODELS.values()} == {
+        "qwen/qwen3-embedding-8b",
+        "openai/text-embedding-3-small",
+    }

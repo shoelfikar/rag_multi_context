@@ -61,7 +61,7 @@ def test_login_attempts_are_limited(client):
 
 @pytest.mark.parametrize("origin", ["https://jahat.test", "null", "http://rag.test:8443", ""])
 def test_foreign_origin_is_refused(user, documents, origin):
-    assert user.post("/api/topics", json={"name": "baru", "model": "gemini"}, headers={"origin": origin}).status_code == 403
+    assert user.post("/api/topics", json={"name": "baru", "model": "qwen"}, headers={"origin": origin}).status_code == 403
     assert everything(documents) == []
 
 
@@ -72,8 +72,8 @@ def test_foreign_host_is_refused(user):
 def test_topic_keeps_the_chosen_model(user, monkeypatch, documents):
     monkeypatch.setenv("OPENROUTER_API_KEY", "tes")
     assert user.post("/api/topics", json={"name": "a", "model": "qwen"}).status_code == 201
-    (documents / "lama").mkdir()  # topik dari sebelum model bisa dipilih
-    assert {t["name"]: t["model"] for t in user.get("/api/topics").json()["topics"]} == {"a": "qwen", "lama": "gemini"}
+    (documents / "lama").mkdir()  # folder yang dibuat tanpa web
+    assert {t["name"]: t["model"] for t in user.get("/api/topics").json()["topics"]} == {"a": "qwen", "lama": "qwen"}
     assert search.topic_model("a") == search.MODELS["qwen"]
 
 
@@ -90,9 +90,10 @@ def test_openrouter_model_needs_its_key(user, documents, monkeypatch):
     assert everything(documents) == []
 
 
-def test_topic_then_upload_then_status(user, documents):
-    assert user.post("/api/topics", json={"name": "pajak", "model": "gemini"}).status_code == 201
-    assert user.post("/api/topics", json={"name": "pajak", "model": "gemini"}).status_code == 409
+def test_topic_then_upload_then_status(user, documents, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "tes")
+    assert user.post("/api/topics", json={"name": "pajak", "model": "qwen"}).status_code == 201
+    assert user.post("/api/topics", json={"name": "pajak", "model": "qwen"}).status_code == 409
     assert send(user).status_code == 202
     [topic] = user.get("/api/topics").json()["topics"]
     assert topic["name"] == "pajak" and topic["documents"][0]["state"] == "queued"
@@ -101,7 +102,7 @@ def test_topic_then_upload_then_status(user, documents):
 
 @pytest.mark.parametrize("name", ["../lain", "A B", "", None, 5, "x" * 41])
 def test_bad_topic_names_are_refused(user, documents, name):
-    assert user.post("/api/topics", json={"name": name, "model": "gemini"}).status_code == 400
+    assert user.post("/api/topics", json={"name": name, "model": "qwen"}).status_code == 400
     assert everything(documents) == []
 
 
@@ -162,7 +163,7 @@ def test_chat_streams_events(ready, monkeypatch):
 @pytest.mark.parametrize(
     ("error", "words"),
     [
-        (search.QuotaExceeded, "Kuota Gemini"),
+        (search.RetiredModel, "Buat topik baru"),
         (search.CreditExhausted, "Saldo OpenRouter habis"),
         (search.RateLimited, "membatasi"),
         (search.OpenRouterDown, "tidak bisa dihubungi"),
@@ -178,11 +179,10 @@ def test_each_failing_service_is_explained(ready, monkeypatch, error, words):
     assert event["type"] == "error" and words in event["message"] and "internal" not in event["message"]
 
 
-def test_only_exhausted_chat_quota_offers_to_continue(ready, monkeypatch):
-    """Kuota embedding tidak bisa dilanjutkan, jadi tombolnya tidak boleh muncul."""
-    monkeypatch.setenv("OPENROUTER_API_KEY", "palsu")
+def test_only_the_free_chat_limit_offers_to_continue(ready, monkeypatch):
+    """Batas embedding tidak bisa dilanjutkan, jadi tombolnya tidak boleh muncul."""
     offers = []
-    for error in (chat.ChatQuota("penuh", 14745), search.QuotaExceeded("penuh", 14745)):
+    for error in (chat.ChatQuota("penuh", 14745), search.RateLimited("penuh")):
         monkeypatch.setattr(chat, "answer", lambda *_, error=error: (_ for _ in ()).throw(error))
         [event] = events(ready.post("/api/chat", json={"topic": "pajak", "question": "apa?"}))
         offers.append(event.get("offer"))

@@ -17,7 +17,7 @@ from rag import ingest, library, search
 
 TOP = 5
 DEPTH = 10  # MRR dihitung sampai peringkat ini
-FULL = replace(search.GEMINI, dimensions=3072)  # ukuran yang lebih kecil adalah potongan depannya
+FULL = replace(search.DEFAULT, dimensions=4096)  # ukuran yang lebih kecil adalah potongan depannya
 SMALL = 128  # potongan di bawah ini digabung dengan sesudahnya
 WAITING = {  # terlalu besar untuk kuota eksperimen; baru diindeks setelah cara memotong dipilih
     "sdsn-uu-perpajakan-djp.pdf",
@@ -113,7 +113,7 @@ def saved(prompts: list[str]) -> np.ndarray:
 
 
 def unsaved(prompts: list[str]) -> int:
-    """Jumlah embedding yang masih harus diminta ke Gemini."""
+    """Jumlah embedding yang masih harus diminta ke OpenRouter."""
     database = sqlite3.connect(ingest.cache_dir() / "embeddings.sqlite")
     known = {key for (key,) in database.execute("select key from embedding")}
     database.close()
@@ -169,7 +169,7 @@ def main() -> None:
     except search.ServiceError as error:
         raise SystemExit(f"Berhenti, yang sudah jadi tersimpan. {error}") from error
     for cut in cuts:
-        for size in (FULL.dimensions, search.GEMINI.dimensions):
+        for size in (FULL.dimensions, search.DEFAULT.dimensions):
             ranks = []
             for question, query in zip(questions, queries):
                 matrix = shorten(matrices[cut, question["topic"]], size)

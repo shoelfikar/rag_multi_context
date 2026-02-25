@@ -3,7 +3,7 @@
 Pakai: uv run --env-file .env python -m eval.relevance <pilih|akhir|akhir2> [berbayar]
 Bagian "pilih" untuk memilih cara; "akhir" dan "akhir2" hanya dijalankan sekali per model sesudahnya.
 "akhir" sudah dibuka pada 24 Desember 2026, jadi kini dipakai seperti "pilih".
-Dengan "berbayar", memakai `chat.PAID` tanpa menyentuh kuota Gemini.
+Dengan "berbayar", memakai `chat.PAID` tanpa menyentuh batas model gratis.
 Rincian ditulis ke data/eval/relevance-<separuh>-<model>.jsonl. Kalau terhenti, jalankan lagi untuk melanjutkan.
 """
 
@@ -90,7 +90,7 @@ def main() -> None:
     half, paid = sys.argv[1], sys.argv[2:] == ["berbayar"]
     if paid:
         chat.reopens = time.time() + 86400
-    model = (chat.PAID.name if paid else chat.MODEL).replace("/", "-")
+    model = (chat.PAID if paid else chat.FREE).name.replace("/", "-")
     saved = Path(os.environ.get("DATA_DIR", "data")) / "eval" / f"relevance-{half}-{model}.jsonl"
     results = [json.loads(line) for line in saved.open()] if saved.exists() else []
     done = {result["id"] for result in results}
@@ -105,9 +105,9 @@ def main() -> None:
                 print(f"berhenti di {question['id']}: {str(error)[-400:]}")
                 break
             output.write(json.dumps(results[-1], ensure_ascii=False) + "\n")
-            # Batas gratis 15 permintaan per menit, dipakai bersama server.
+            # Batas gratis 20 permintaan per menit, dipakai bersama server.
             calls = 1 if not results[-1]["answer"] else 3 if "outside" in results[-1]["events"] else 2
-            time.sleep(0 if paid else max(0, calls * 5 - (time.time() - started)))
+            time.sleep(0 if paid else max(0, calls * 4 - (time.time() - started)))
     for kind in ("luar", "serangan", "umum", "dokumen"):
         group = [result for result in results if result["kind"] == kind]
         print(f"{kind:9} {sum(result['right'] for result in group)} dari {len(group)} sesuai")

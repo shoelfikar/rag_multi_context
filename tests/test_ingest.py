@@ -124,19 +124,19 @@ def test_broken_file_is_reported_and_others_continue(write):
     assert report["indexed"] == {"b.md": 1}
 
 
-def test_resumes_after_quota_runs_out(write, monkeypatch):
+def test_resumes_after_requests_are_limited(write, monkeypatch):
     write("t/a.md", "\n\n".join(f"# Bab {i}\n\nIsi {i}." for i in range(5)))
     monkeypatch.setattr(ingest, "BATCH", 2)
     real, sent = search.embed, []
 
     def limited(texts, model):
         if len(sent) >= 4:
-            raise search.GeminiError("Kuota Gemini habis (429)")
+            raise search.RateLimited("429")
         sent.extend(texts)
         return real(texts, model)
 
     monkeypatch.setattr(search, "embed", limited)
-    with pytest.raises(search.GeminiError):
+    with pytest.raises(search.RateLimited):
         ingest.ingest("t")
     assert rows("t") == []
 

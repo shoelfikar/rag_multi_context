@@ -29,7 +29,7 @@ const doc = (file: string, state: Doc["state"] = "done", detail = "", done = 0, 
   done,
   total,
 });
-const imigrasi: Topic = { name: "imigrasi", model: "gemini", documents: FILES.imigrasi.map((file) => doc(file)) };
+const imigrasi: Topic = { name: "imigrasi", model: "qwen", documents: FILES.imigrasi.map((file) => doc(file)) };
 const perpajakan: Topic = { name: "perpajakan", model: "qwen", documents: FILES.perpajakan.map((file) => doc(file)) };
 const both = [imigrasi, perpajakan];
 
@@ -48,7 +48,7 @@ const offered: Reply = {
   events: [
     {
       type: "error",
-      message: "Kuota Gemini gratis habis sampai pukul 15.00 WIB, jadi pertanyaan ini belum terjawab.",
+      message: "Batas chat gratis tercapai sampai pukul 07.00 WIB, jadi pertanyaan ini belum terjawab.",
       offer: { model: "Qwen4 35B", seconds: 14745 },
     },
   ],
@@ -144,7 +144,7 @@ export const states: State[] = [
     topics: [
       { name: LONG, model: "openai", documents: [doc("uu-6-2011-keimigrasian.pdf"), doc("rusak.pdf", "queued")] },
       ...both,
-      ...Array.from({ length: 17 }, (_, index) => ({ name: `topik-${index + 4}`, model: "gemini", documents: [] })),
+      ...Array.from({ length: 17 }, (_, index) => ({ name: `topik-${index + 4}`, model: "qwen", documents: [] })),
     ],
     steps: [{ menu: true }],
   },
@@ -197,7 +197,7 @@ export const states: State[] = [
           doc("sdsn-uu-perpajakan-djp.pdf", "running", "Membaca halaman", 37, 426),
           doc("uu-10-2020-bea-meterai.pdf", "running", "Membuat embedding", 60, 74),
           doc("uu-12-1985-pajak-bumi-bangunan.pdf", "queued"),
-          doc("uu-14-2002-pengadilan-pajak.pdf", "queued", "Kuota Gemini habis, dilanjutkan pukul 15.00 WIB"),
+          doc("uu-14-2002-pengadilan-pajak.pdf", "queued", "Permintaan dibatasi OpenRouter, menunggu dicoba lagi"),
           doc("uu-9-2017-financial-information-access-en.pdf", "queued", "Saldo OpenRouter habis, menunggu diisi"),
           doc("rusak.pdf", "failed", "Failed to load document (PDFium: Data format error)."),
           doc("uu-19-1997-penagihan-pajak-surat-paksa.pdf", "missing"),
@@ -306,7 +306,7 @@ export const states: State[] = [
         events: [
           {
             type: "error",
-            message: "Kuota Gemini gratis habis sampai pukul 15.00 WIB, jadi pertanyaan ini belum terjawab.",
+            message: "Batas chat gratis tercapai sampai pukul 07.00 WIB, jadi pertanyaan ini belum terjawab.",
           },
         ],
       },

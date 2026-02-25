@@ -146,7 +146,7 @@ export function Chat({ topic, ready, hidden, onUpload }: Props) {
                   <div className="mt-4 rounded-xl border p-4 text-sm text-muted-foreground">
                     <p>
                       Bisa dilanjutkan sekarang dengan {turn.offer.model} lewat OpenRouter, memakai saldo Anda. Izin ini
-                      berlaku sampai kuota Gemini terbuka lagi atau halaman ini ditutup.
+                      berlaku sampai model gratis bisa dipakai lagi atau halaman ini ditutup.
                     </p>
                     <Button className="mt-3" onClick={() => continuePaid(turn)}>
                       Lanjutkan berbayar

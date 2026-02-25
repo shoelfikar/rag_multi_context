@@ -39,7 +39,7 @@ def topic_folder(topic: str) -> Path:
     return documents_dir() / topic
 
 
-def create_topic(topic: str, model: search.Model = search.GEMINI) -> None:
+def create_topic(topic: str, model: search.Model = search.DEFAULT) -> None:
     check_name(topic)
     # Indeks yang tertinggal tanpa foldernya mungkin memakai model lain.
     if topic in topics() or topic in search.list_topics():
@@ -83,14 +83,10 @@ def enqueue(topic: str, file: str) -> None:
         db.execute("insert or replace into job (topic, file) values (?, ?)", [topic, file])
 
 
-def claim(skip: list[str] = []) -> dict | None:
-    """Ambil file tertua yang menunggu, di luar topik `skip`, dan tandai sedang diproses."""
+def claim() -> dict | None:
+    """Ambil file tertua yang menunggu, dan tandai sedang diproses."""
     with database() as db:
-        row = db.execute(
-            f"select * from job where state = 'queued' and topic not in ({', '.join('?' * len(skip))})"
-            " order by id limit 1",
-            skip,
-        ).fetchone()
+        row = db.execute("select * from job where state = 'queued' order by id limit 1").fetchone()
         if row:
             db.execute(
                 "update job set state = 'running', detail = '', attempts = attempts + 1 where id = ?",

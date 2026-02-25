@@ -22,31 +22,30 @@ The web interface is in Indonesian.
 flowchart LR
     Upload[Upload] --> Queue[(SQLite queue)] --> Worker[Worker:<br/>Docling and Tesseract]
     Worker -->|chunks and embeddings| DB[(LanceDB:<br/>one table per topic)]
-    Question[Question] --> Search[Search one topic] --> Answer[Gemini writes a<br/>cited answer]
+    Question[Question] --> Search[Search one topic] --> Answer[Chat model writes<br/>a cited answer]
     DB --> Search
 ```
 
 | Part | Built with |
 |---|---|
 | Reading documents | [Docling](https://github.com/docling-project/docling), Tesseract OCR |
-| Embeddings | Chosen per topic: Qwen3 Embedding 8B or OpenAI text-embedding-3-small through [OpenRouter](https://openrouter.ai/), or `gemini-embedding-2` on the free Gemini API |
+| Embeddings | Chosen per topic: Qwen3 Embedding 8B or OpenAI text-embedding-3-small through [OpenRouter](https://openrouter.ai/) |
 | Storage | [LanceDB](https://github.com/lancedb/lancedb), and SQLite for the upload queue |
-| Answers | `gemini-3.1-flash-lite` on the free Gemini API (change it with `CHAT_MODEL` in `.env`), and Qwen4 35B through OpenRouter when you choose to continue after the free quota |
+| Answers | Nemotron 3.5 Super through OpenRouter's free endpoint, and Qwen4 35B when you choose to continue after its limit |
 | Backend | Python, Starlette |
 | Frontend | React, Vite, Tailwind CSS, shadcn/ui on Base UI |
 
 ## Before you start
 
 > [!WARNING]
-> Questions and the matching passages are sent to the Gemini API, whichever embedding model a topic uses. On the free tier, [Google may use that content](https://ai.google.dev/gemini-api/terms) to improve its products, so do not upload private or confidential documents.
+> Questions and the matching passages are sent to a free NVIDIA endpoint. NVIDIA [logs that content and may use it](https://openrouter.ai/nvidia/nemotron-3.5-super-vl:free) to improve its products, and its [terms](https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf) allow testing and evaluation, not production use. Do not upload private or confidential documents.
 
 You need:
 
 - [uv](https://docs.astral.sh/uv/), which also installs Python 3.12
 - Node.js
 - Tesseract with the `eng` language data, which also reads Indonesian. `tesseract --list-langs` should show it.
-- A [Gemini API key](https://aistudio.google.com/apikey)
-- Optional: an [OpenRouter API key](https://openrouter.ai/settings/keys) with credit, for the Qwen3 and OpenAI embedding models, and to keep chatting after the free Gemini quota ends. Requests go only to providers that do not store data.
+- An [OpenRouter API key](https://openrouter.ai/settings/keys) with credit. Embeddings cost about one US cent per 1,000 pages. Embeddings and paid answers go only to providers that do not store data.
 
 ## Run it locally
 
@@ -75,8 +74,7 @@ You need:
 4. Create `.env` in the project folder.
 
    ```ini
-   GEMINI_API_KEY=your-key
-   OPENROUTER_API_KEY=your-key-or-empty
+   OPENROUTER_API_KEY=your-key
    DOCUMENTS_DIR=documents
    WEB_ORIGIN=https://localhost:8443
    WEB_PASSWORD_HASH=the-hash-from-step-3
@@ -104,7 +102,7 @@ Put files in `documents/<topic>/`, then run:
 uv run --env-file .env python -m rag.ingest <topic>
 ```
 
-Running it again only processes files that changed, and removes deleted files from the index. A new topic made this way uses the Gemini embedding model. To use another one, create the topic in the web interface first.
+Running it again only processes files that changed, and removes deleted files from the index. A new topic made this way uses the Qwen3 embedding model. To use another one, create the topic in the web interface first.
 
 ## Deploy with Docker
 
@@ -126,8 +124,8 @@ The app is designed for one user on a trusted network. Do not expose it to the i
 
 ## Limits
 
-- The free Gemini tier used here allows 1,000 embeddings per day. Every chunk and every question in a topic that uses the Gemini embedding model takes one. When the quota runs out, questions in those topics stop, and uploads wait and continue by themselves. Both show when the quota reopens. Topics that use Qwen3 or OpenAI are not affected.
-- The free tier also limits chat to 15 requests per minute and 500 per day, and one question takes two or three. When it runs out, the chat shows when it reopens and a button to continue with Qwen4 35B through OpenRouter, at about $0.12 per 1,000 questions. Nothing is charged before you press it, and paid answers are marked.
+- OpenRouter's [free models](https://openrouter.ai/docs/api/reference/limits.md) allow 20 requests per minute, and 1,000 per day once you have bought $10 of credit (50 before that). One question takes one to four. When the limit is reached, the chat shows when it reopens and a button to continue with Qwen4 35B, at about $0.20 per 1,000 questions. Nothing is charged before you press it, and paid answers are marked.
+- When the OpenRouter credit runs out, questions stop and uploads wait until you add more.
 - A Raspberry Pi 4 needs roughly 30 to 60 seconds per PDF page. Index large collections on a faster machine.
 - Chat history is not saved, and sessions end when the server restarts.
 - The embedding model of a topic cannot be changed after the topic is created.
@@ -139,7 +137,7 @@ The app is designed for one user on a trusted network. Do not expose it to the i
 uv run pytest
 ```
 
-The browser tests start their own server with a fake Gemini, so they need no API key. They cover the full upload-to-answer flow and 35 screen states, including accessibility and content security policy checks. Point `E2E_BROWSER` to an installed Chromium-based browser:
+The browser tests start their own server with fake AI models, so they need no API key. They cover the full upload-to-answer flow and 35 screen states, including accessibility and content security policy checks. Point `E2E_BROWSER` to an installed Chromium-based browser:
 
 ```bash
 cd web

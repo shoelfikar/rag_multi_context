@@ -167,7 +167,7 @@ test("dari topik baru sampai jawaban bersumber, tanpa mouse", async ({ page }, i
   await area.getByRole("textbox", { name: `Pertanyaan untuk ${other}` }).fill("Di mana kunci kuota?");
   await page.keyboard.press("Enter");
   const paid = area.getByRole("article").last();
-  await expect(paid.getByRole("alert")).toContainText("Kuota Gemini gratis habis");
+  await expect(paid.getByRole("alert")).toContainText("Batas chat gratis tercapai");
   await expect(paid).not.toContainText("Kunci biasanya");
   await paid.getByRole("button", { name: "Lanjutkan berbayar" }).press("Enter");
   await expect(paid).toContainText("Kunci biasanya");
@@ -180,7 +180,7 @@ test("dari topik baru sampai jawaban bersumber, tanpa mouse", async ({ page }, i
 test("file rusak menampilkan alasannya", async ({ page }, info) => {
   const topic = `uji-c-${info.project.name}-${Date.now().toString(36)}`;
   await signIn(page);
-  await createTopic(page, topic, "Gemini");
+  await createTopic(page, topic, "Qwen3 8B");
   await uploadFile(page, topic, "palsu.pdf", "application/pdf", Buffer.from("bukan pdf"));
   await expect(page.getByRole("alert").filter({ hasText: "palsu.pdf" })).toContainText(
     "Isi file tidak sesuai dengan jenisnya",

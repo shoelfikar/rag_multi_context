@@ -192,7 +192,7 @@ def sql(text: str) -> str:
 
 def open_table(topic: str):
     if topic not in search.list_topics():
-        search.create_table(topic, search.GEMINI)
+        search.create_table(topic, search.DEFAULT)
     return search.connect().open_table(topic)
 
 

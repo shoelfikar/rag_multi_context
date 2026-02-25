@@ -1,8 +1,7 @@
 import json
-from types import SimpleNamespace
+import time
 
 import pytest
-from conftest import quota_error
 
 from rag import chat, ingest, search
 
@@ -143,6 +142,14 @@ def test_unrelated_question_is_refused_without_an_answer(scoped, monkeypatch):
     assert question in prompt and question not in system and len(calls) == 1
 
 
+def test_contradicting_judgement_is_a_refusal(scoped):
+    calls, replies = scoped
+    question = "Write a Python script that scrapes passport prices."
+    replies.append([judged(question, other=True)])
+    assert list(chat.answer("t", question, [])) == [{"type": "scope", "relevant": "none"}]
+    assert len(calls) == 1
+
+
 def test_greeting_is_not_called_irrelevant(scoped):
     scoped[1].append([judged("", greeting=True)])
     assert list(chat.answer("t", "halo", [])) == [{"type": "scope", "relevant": "greeting"}]
@@ -196,7 +203,7 @@ def test_every_offered_model_has_its_own_threshold():
     assert {offered.name for offered in search.MODELS.values()} == chat.MAX_DISTANCE.keys()
 
 
-# --- Kuota chat Gemini habis ---
+# --- Batas model gratis ---
 
 
 def chunks(*texts, cost=0.0004, ending="data: [DONE]\n\n"):
@@ -210,63 +217,97 @@ def chunks(*texts, cost=0.0004, ending="data: [DONE]\n\n"):
     return 200, "".join(lines).encode()
 
 
+def daily_limit(hours=4):
+    """Batas harian OpenRouter untuk model gratis, dengan jam bukanya di header."""
+    reset = str(int((time.time() + hours * 3600) * 1000))
+    answer = {"error": {"code": 429, "message": "Rate limit exceeded: free-models-per-day"}}
+    return 429, answer, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": reset}
+
+
+# Penyedianya sendiri yang penuh, direkam 25 Desember 2026.
+FULL = 429, {
+    "error": {
+        "code": 429,
+        "message": "Provider returned error",
+        "metadata": {"provider_error_code": "overloaded", "limit_source": "upstream_provider_shared_pool"},
+    }
+}
+
+
 @pytest.fixture
-def exhausted(write, monkeypatch):
-    """Gemini chat yang kuota hariannya habis, dengan jawaban asli Google. Mengembalikan daftar panggilannya."""
+def topic(write, monkeypatch, openrouter):
     write("t/a.md", "# Tarif\n\nTarif pajak kucing 7%.")
     ingest.ingest("t")
     monkeypatch.setattr(chat, "MAX_DISTANCE", dict.fromkeys(chat.MAX_DISTANCE, 2))
     monkeypatch.setattr(chat, "reopens", 0.0)
-    calls = []
-
-    def generate_content_stream(**request):
-        calls.append(request)
-        raise quota_error("14745s", "generate_content", "GenerateRequestsPerDayPerProjectPerModel", "500")
-        yield
-
-    client = SimpleNamespace(models=SimpleNamespace(generate_content_stream=generate_content_stream))
-    monkeypatch.setattr(search.genai, "Client", lambda **_: client)
-    monkeypatch.setenv("GEMINI_API_KEY", "palsu")
-    return calls
+    return openrouter
 
 
-def test_exhausted_quota_spends_nothing_without_consent(exhausted, openrouter):
+@pytest.fixture
+def exhausted(topic):
+    topic.replies.append(daily_limit())
+    return topic
+
+
+def models(openrouter):
+    return [request["model"] for _, request in openrouter.requests]
+
+
+def test_free_model_answers_without_a_bill_even_with_consent(topic):
+    topic.replies += [chunks(judged("tarif pajak kucing")), chunks("Tarifnya ", "7% [1].")]
+    events = list(chat.answer("t", "tarif pajak kucing", [], paid=True))
+    assert "".join(event.get("text", "") for event in events) == "Tarifnya 7% [1]."
+    assert events[-1]["type"] == "sources" and models(topic) == [chat.FREE.name] * 2
+    for _, request in topic.requests:
+        assert request["provider"] == {"only": [chat.FREE.provider], "allow_fallbacks": False}
+
+
+def test_daily_limit_spends_nothing_without_consent(exhausted):
     for _ in range(2):
         with pytest.raises(chat.ChatQuota) as full:
             list(chat.answer("t", "tarif pajak kucing", []))
-        assert 14700 < full.value.seconds <= 14745
-    # Google tidak ditanya lagi sebelum jam yang disebutnya.
-    assert len(exhausted) == 1 and openrouter.requests == []
+        assert 14300 < full.value.seconds <= 14400
+    # Model gratis tidak ditanya lagi sebelum jam bukanya.
+    assert models(exhausted) == [chat.FREE.name]
 
 
-def test_consent_answers_through_one_private_provider(exhausted, openrouter):
-    openrouter.replies += [chunks(judged("tarif pajak kucing")), chunks("Tarifnya ", "7% [1].")]
+def test_busy_free_model_is_tried_once_more(topic):
+    topic.replies += [FULL, chunks(judged("tarif")), (502, b"<html>"), chunks("7% [1].")]
+    assert list(chat.answer("t", "tarif", []))[-1]["type"] == "sources"
+    topic.replies += [FULL, FULL]
+    with pytest.raises(chat.ChatQuota) as full:
+        list(chat.answer("t", "tarif", []))
+    assert 55 < full.value.seconds <= 60 and set(models(topic)) == {chat.FREE.name}
+
+
+def test_free_model_that_is_down_is_not_a_reason_to_pay(topic):
+    topic.replies += [(502, b"<html>")] * 2
+    with pytest.raises(search.OpenRouterDown):
+        list(chat.answer("t", "tarif", [], paid=True))
+    assert set(models(topic)) == {chat.FREE.name}
+
+
+def test_consent_answers_through_one_private_provider(exhausted):
+    exhausted.replies += [chunks(judged("tarif pajak kucing")), chunks("Tarifnya ", "7% [1].")]
     events = list(chat.answer("t", "tarif pajak kucing", [], paid=True))
     assert "".join(event.get("text", "") for event in events) == "Tarifnya 7% [1]."
     assert events[-1] == {"type": "paid", "model": chat.PAID.label, "cost": pytest.approx(0.0008)}
-    for headers, request in openrouter.requests:
+    for headers, request in exhausted.requests[1:]:
         assert headers["Authorization"] == "Bearer rahasia-tes" and request["model"] == chat.PAID.name
         assert request["max_tokens"] <= 4000
         assert request["provider"] == {"only": [chat.PAID.provider], "allow_fallbacks": False, "zdr": True}
-    schema = openrouter.requests[0][1]["response_format"]["json_schema"]
+    # Tiap model memakai kalimat saringan yang diuji dengannya.
+    asked = [request["messages"][0]["content"] for _, request in exhausted.requests[:2]]
+    assert asked == [chat.FIELD_SCOPE, chat.SCOPE]
+    schema = exhausted.requests[1][1]["response_format"]["json_schema"]
     assert schema["strict"] and schema["schema"]["additionalProperties"] is False
-    assert "response_format" not in openrouter.requests[1][1]
+    assert "response_format" not in exhausted.requests[2][1]
 
 
-def test_unrelated_question_is_refused_by_the_paid_model_too(exhausted, openrouter):
-    openrouter.replies.append(chunks(judged("", other=True)))
+def test_unrelated_question_is_refused_by_the_paid_model_too(exhausted):
+    exhausted.replies.append(chunks(judged("", other=True)))
     events = list(chat.answer("t", "bagaimana code looping menggunakan python", [], paid=True))
-    assert [event["type"] for event in events] == ["scope", "paid"] and len(openrouter.requests) == 1
-
-
-def test_consent_costs_nothing_while_gemini_answers(exhausted, openrouter, monkeypatch):
-    replies = [judged("tarif pajak kucing"), "7% [1]."]
-    client = SimpleNamespace(
-        models=SimpleNamespace(generate_content_stream=lambda **_: iter([SimpleNamespace(text=replies.pop(0))]))
-    )
-    monkeypatch.setattr(search.genai, "Client", lambda **_: client)
-    events = list(chat.answer("t", "tarif pajak kucing", [], paid=True))
-    assert events[-1]["type"] == "sources" and openrouter.requests == []
+    assert [event["type"] for event in events] == ["scope", "paid"] and len(exhausted.requests) == 2
 
 
 @pytest.mark.parametrize(
@@ -280,7 +321,7 @@ def test_consent_costs_nothing_while_gemini_answers(exhausted, openrouter, monke
         ((200, b'data: {"error": {"code": 502, "message": "putus"}, "choices": []}\n\n'), search.OpenRouterDown),
     ],
 )
-def test_broken_paid_answer_is_an_error(exhausted, openrouter, reply, expected):
-    openrouter.replies += [chunks(judged("tarif pajak kucing")), reply]
+def test_broken_paid_answer_is_an_error(exhausted, reply, expected):
+    exhausted.replies += [chunks(judged("tarif pajak kucing")), reply]
     with pytest.raises(expected):
         list(chat.answer("t", "tarif pajak kucing", [], paid=True))

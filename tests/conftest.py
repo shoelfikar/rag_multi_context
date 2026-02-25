@@ -25,7 +25,7 @@ def fake_embed(texts, model, attempts=1):
 
 @pytest.fixture
 def documents(tmp_path, monkeypatch):
-    """Folder dokumen dan indeks kosong, tanpa memanggil Gemini."""
+    """Folder dokumen dan indeks kosong, tanpa memanggil OpenRouter."""
     root = tmp_path / "documents"
     root.mkdir()
     monkeypatch.setenv("DOCUMENTS_DIR", str(root))
@@ -45,43 +45,19 @@ def write(documents):
     return _write
 
 
-def quota_error(delay, metric="embed_content", quota="EmbedContentRequestsPerDayPerProjectPerModel", value="1000"):
-    """Jawaban asli Google saat batas harian habis, direkam 24 Desember 2026. Hanya waktu tunggunya diganti."""
-    detail = {
-        "error": {
-            "code": 429,
-            "message": "You exceeded your current quota, please check your plan and billing details.",
-            "status": "RESOURCE_EXHAUSTED",
-            "details": [
-                {"@type": "type.googleapis.com/google.rpc.Help", "links": []},
-                {
-                    "@type": "type.googleapis.com/google.rpc.QuotaFailure",
-                    "violations": [
-                        {
-                            "quotaMetric": f"generativelanguage.googleapis.com/{metric}_free_tier_requests",
-                            "quotaId": f"{quota}-FreeTier",
-                            "quotaValue": value,
-                        }
-                    ],
-                },
-                {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": delay},
-            ],
-        }
-    }
-    return search.errors.ClientError(429, detail)
-
-
 @pytest.fixture
 def openrouter(monkeypatch):
-    """Server palsu: isi `replies` dengan (status, isi), lalu periksa `requests`."""
+    """Server palsu: isi `replies` dengan (status, isi[, header]), lalu periksa `requests`."""
     replies, requests = [], []
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["content-length"])))
             requests.append((dict(self.headers), body))
-            status, reply = replies.pop(0)
+            status, reply, *headers = replies.pop(0)
             self.send_response(status)
+            for name, value in (headers[0] if headers else {}).items():
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(reply if isinstance(reply, bytes) else json.dumps(reply).encode())
 

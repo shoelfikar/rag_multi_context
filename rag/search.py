@@ -3,15 +3,12 @@
 import json
 import os
 import time
-from contextlib import contextmanager
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 import httpx2
 import lancedb
 import pyarrow as pa
-from google import genai
-from google.genai import errors, types
 
 
 @dataclass(frozen=True)
@@ -22,23 +19,14 @@ class Model:
     dimensions: int
     query: str  # awalan resmi modelnya, dengan tempat untuk {text}
     document: str  # dengan tempat untuk {title} dan {text}
-    provider: str = ""  # slug penyedia di OpenRouter; kosong berarti Gemini langsung
+    provider: str = ""  # slug penyedia di OpenRouter
 
     @property
     def key(self) -> str:
         return "/".join(filter(None, [self.provider, self.name, str(self.dimensions)]))
 
-    @property
-    def service(self) -> str:
-        return "OpenRouter" if self.provider else "Gemini"
-
 
 OPENROUTER = "https://openrouter.ai/api/v1"
-WIB = timezone(timedelta(hours=7))
-SHORT_WAIT = 90  # detik; batas per menit terbuka sebelum ini, batas per hari biasanya tidak
-GEMINI = Model(
-    "gemini-embedding-2", 768, "task: search result | query: {text}", "title: {title} | text: {text}"
-)
 # Yang boleh dipilih saat topik dibuat. Ambang jaraknya ada di chat.MAX_DISTANCE.
 MODELS = {
     "qwen": Model(
@@ -49,8 +37,10 @@ MODELS = {
         "primeintellect/bf16",
     ),
     "openai": Model("openai/text-embedding-3-small", 1024, "{text}", "{title}\n{text}", "azure"),
-    "gemini": GEMINI,
 }
+DEFAULT = MODELS["qwen"]
+# Dipakai sampai 25 Desember 2026. Tabelnya tidak bisa dicari lagi, karena vektornya hanya cocok dengan modelnya.
+RETIRED = Model("gemini-embedding-2", 768, "{text}", "{text}")
 
 
 class UnknownTopic(ValueError):
@@ -58,9 +48,8 @@ class UnknownTopic(ValueError):
 
 
 class ServiceError(RuntimeError):
-    """Isi error hanya untuk log. `message` untuk pengguna, `service` untuk antrean."""
+    """Isi error hanya untuk log. `message` untuk pengguna."""
 
-    service = ""
     message = "Layanan AI memberi jawaban yang tidak lengkap. Coba lagi."
 
 
@@ -71,22 +60,11 @@ class MustWait(ServiceError):
     seconds = 15 * 60.0  # sampai dicoba lagi
 
 
-class GeminiError(ServiceError):
-    service = "Gemini"
-    message = "Gemini tidak bisa menjawab saat ini. Coba lagi sebentar lagi."
-
-
-class QuotaExceeded(GeminiError, MustWait):
-    def __init__(self, detail: str, seconds: float = 60):
-        super().__init__(detail)
-        self.seconds = seconds
-        until = f"pukul {datetime.fromtimestamp(time.time() + seconds, WIB):%H.%M} WIB"
-        self.message = f"Kuota Gemini gratis habis sampai {until}, jadi pertanyaan ini belum terjawab."
-        self.waiting = f"Kuota Gemini habis, dilanjutkan {until}"
+class RetiredModel(ServiceError):
+    message = "Topik ini diindeks dengan model yang sudah tidak dipakai. Buat topik baru, lalu upload lagi dokumennya."
 
 
 class OpenRouterError(ServiceError):
-    service = "OpenRouter"
     message = "OpenRouter menolak permintaan ini. Penyebabnya ada di log server."
 
 
@@ -130,11 +108,11 @@ def create_table(topic: str, model: Model) -> None:
 def model_of(table) -> Model:
     """Model yang membuat tabel ini. Model lain memberi hasil ngawur tanpa error."""
     record = (table.schema.metadata or {}).get(b"embedding")
-    return Model(**json.loads(record)) if record else GEMINI  # tabel lama selalu memakai Gemini
+    return Model(**json.loads(record)) if record else RETIRED  # tabel sebelum ada catatan
 
 
 def topic_model(topic: str) -> Model:
-    return model_of(connect().open_table(topic)) if topic in list_topics() else GEMINI
+    return model_of(connect().open_table(topic)) if topic in list_topics() else DEFAULT
 
 
 def list_topics() -> list[str]:
@@ -148,63 +126,20 @@ def indexed_files(topic: str) -> set[str]:
     return {row["file"] for row in rows}
 
 
-@contextmanager
-def gemini(attempts: int):
-    """Klien Gemini, dengan error yang bisa dibaca pengguna."""
-    if not os.environ.get("GEMINI_API_KEY"):
-        raise GeminiError("GEMINI_API_KEY kosong. Jalankan dengan `uv run --env-file .env`.")
-    # Tanpa 429: mengulang kuota harian yang habis hanya membuang waktu.
-    codes = [408, 500, 502, 503, 504]
-    retry = types.HttpRetryOptions(attempts=attempts, initial_delay=5, max_delay=60, http_status_codes=codes)
-    try:
-        # Tanpa batas waktu (milidetik), satu permintaan pernah menggantung 20 menit.
-        yield genai.Client(http_options=types.HttpOptions(retry_options=retry, timeout=60_000))
-    except errors.APIError as error:
-        if error.code == 429:
-            raise QuotaExceeded(f"Kuota Gemini habis: {error.message}", retry_delay(error)) from error
-        raise GeminiError(f"Gemini menolak permintaan ({error.code}): {error.message}") from error
-    except httpx2.HTTPError as error:
-        raise GeminiError(f"Gemini tidak bisa dihubungi: {error}") from error
-
-
-def retry_delay(error: errors.APIError) -> float:
-    """Detik sampai kuota terbuka lagi, dari RetryInfo di jawaban Google."""
-    details = error.details.get("error", {}).get("details", []) if isinstance(error.details, dict) else []
-    delays = [item["retryDelay"] for item in details if "retryDelay" in item]
-    return float(delays[0].rstrip("s")) if delays else 60
-
-
 def embed(texts: list[str], model: Model, attempts: int = 6) -> list[list[float]]:
     """Satu embedding per teks. Teks harus sudah memakai awalan tugasnya."""
-    vectors = (openrouter if model.provider else gemini_vectors)(texts, model, attempts)
+    if not model.provider:
+        raise RetiredModel(f"{model.key} sudah tidak dipakai")
+    vectors = openrouter(texts, model, attempts)
     if [len(vector) for vector in vectors] != [model.dimensions] * len(texts):
         sizes = sorted({len(vector) for vector in vectors})
         raise ServiceError(f"{model.key}: {len(vectors)} embedding berukuran {sizes} untuk {len(texts)} teks")
     return vectors
 
 
-def gemini_vectors(texts: list[str], model: Model, attempts: int) -> list[list[float]]:
-    waits = attempts - 2  # pertanyaan (2 percobaan) tidak menunggu batas per menit
-    while True:
-        try:
-            with gemini(attempts) as client:
-                response = client.models.embed_content(
-                    model=model.name,
-                    # List string digabung diam-diam menjadi satu embedding, jadi pakai Content.
-                    contents=[types.Content(parts=[types.Part(text=text)]) for text in texts],
-                    config=types.EmbedContentConfig(output_dimensionality=model.dimensions),
-                )
-            return [embedding.values for embedding in response.embeddings]
-        except QuotaExceeded as full:
-            if full.seconds > SHORT_WAIT or waits <= 0:
-                raise
-            waits -= 1
-            time.sleep(full.seconds)
-
-
-def only(provider: str) -> dict:
-    """Satu penyedia yang tidak menyimpan data. Penyedia lain bisa memakai presisi berbeda."""
-    return {"only": [provider], "allow_fallbacks": False, "zdr": True}
+def only(provider: str, private: bool = True) -> dict:
+    """Satu penyedia, karena penyedia lain bisa memakai presisi berbeda. `private`: tidak menyimpan data."""
+    return {"only": [provider], "allow_fallbacks": False} | ({"zdr": True} if private else {})
 
 
 def openrouter_headers() -> dict:
