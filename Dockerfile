@@ -7,7 +7,9 @@ COPY --from=ghcr.io/astral-sh/uv:0.10.11 /uv /bin/uv
 WORKDIR /app
 ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 HF_HOME=/models HOME=/tmp
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --no-cache
+# Unduhan disimpan di cache build, dan ditunggu lebih lama, karena jaringan Raspberry Pi kadang tersendat.
+RUN --mount=type=cache,target=/unduhan UV_CACHE_DIR=/unduhan/uv UV_LINK_MODE=copy UV_HTTP_TIMEOUT=300 \
+    uv sync --locked --no-dev
 
 COPY rag rag
 # Unduh model saat build, dengan jalur yang sama seperti saat dipakai. Setelah itu selalu offline.
