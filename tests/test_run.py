@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import numpy as np
 from eval import run
 
 QUESTION = {"sources": [{"file": "a.pdf", "page": 7}]}
@@ -54,3 +55,12 @@ def test_fixed_windows_overlap_and_lose_nothing(monkeypatch, tmp_path):
     assert all(a[-1] in b and a[0] not in b for a, b in zip(texts, texts[1:]))
     assert (result[0]["pages"][0], result[-1]["pages"][-1]) == (1, 3)
     assert all(run.tokens(c["text"]) <= run.ingest.MAX_TOKENS for c in result)
+
+
+def test_hybrid_finds_the_exact_word_and_skips_a_file():
+    vectors = np.eye(3, dtype=np.float32)
+    table = run.keyword_table(["tarif cukai", "izin tinggal", "bea meterai"], vectors, ["a", "b", "c"])
+    # Vektornya menunjuk baris 0, kata kuncinya baris 2; keduanya harus mengalahkan baris 1.
+    query = np.array([0.9, 0.1, 0.0], dtype=np.float32)
+    assert set(run.hybrid(table, "meterai", query)[:2]) == {0, 2}
+    assert 2 not in run.hybrid(table, "meterai", query, skip="c")

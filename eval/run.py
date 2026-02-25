@@ -1,5 +1,7 @@
 """Skor pencarian pada soal latihan: recall@5 dan MRR per pasangan bahasa.
 
+Tiap cara memotong diukur dengan vektor 4.096 dan 1.024 dimensi, lalu dengan hybrid (vektor + kata kunci).
+
 Pakai: uv run --env-file .env python -m eval.run <kuota> <potongan> [<potongan> ...]
 <kuota> adalah jumlah embedding baru yang boleh diminta. Nol berarti hanya menghitungnya.
 """
@@ -7,24 +9,24 @@ Pakai: uv run --env-file .env python -m eval.run <kuota> <potongan> [<potongan> 
 import json
 import sqlite3
 import sys
+import tempfile
 from dataclasses import replace
 from functools import cache
 
+import lancedb
 import numpy as np
+import pyarrow as pa
+from lancedb.query import MatchQuery
+from lancedb.rerankers import RRFReranker
 
 from eval.chat import QUESTIONS, TRANSLATION, right_page
 from rag import ingest, library, search
 
 TOP = 5
+READ = 8  # potongan yang dibaca chat
 DEPTH = 10  # MRR dihitung sampai peringkat ini
 FULL = replace(search.DEFAULT, dimensions=4096)  # ukuran yang lebih kecil adalah potongan depannya
 SMALL = 128  # potongan di bawah ini digabung dengan sesudahnya
-WAITING = {  # terlalu besar untuk kuota eksperimen; baru diindeks setelah cara memotong dipilih
-    "sdsn-uu-perpajakan-djp.pdf",
-    "uu-1-2022-hubungan-keuangan-pusat-daerah.pdf",
-    "uu-7-2021-harmonisasi-peraturan-perpajakan.pdf",
-    "uu-12-1985-pajak-bumi-bangunan.pdf",
-}
 
 
 # --- Skor ---
@@ -44,6 +46,7 @@ def score(ranks: list[tuple[str, int | None]]) -> dict[str, dict]:
         kind: {
             "found": sum(place is not None and place <= TOP for place in places),
             "total": len(places),
+            "read": sum(place is not None and place <= READ for place in places),
             "recall": sum(place is not None and place <= TOP for place in places) / len(places),
             "mrr": sum(1 / place for place in places if place) / len(places),
         }
@@ -127,8 +130,11 @@ def shorten(vectors: np.ndarray, size: int) -> np.ndarray:
 
 @cache
 def chunks(cut: str, topic: str) -> list[dict]:
-    paths = {name: path for name, path in library.files(topic).items() if name not in WAITING}
-    return [{"file": name, "title": path.stem} | c for name, path in paths.items() for c in CUTS[cut](path)]
+    return [
+        {"file": name, "title": path.stem} | c
+        for name, path in library.files(topic).items()
+        for c in CUTS[cut](path)
+    ]
 
 
 def practice_questions(topic: str) -> list[dict]:
@@ -144,8 +150,37 @@ def nearest(question: dict, cut: str, vector: np.ndarray, matrix: np.ndarray) ->
     return [rows[i] | {"distance": float(distances[i])} for i in order[:DEPTH]]
 
 
+def keyword_table(texts: list[str], matrix: np.ndarray, files: list[str]):
+    """Tabel LanceDB sementara dengan indeks kata kunci (BM25), seperti yang akan dipakai server."""
+    vectors = pa.FixedSizeListArray.from_arrays(pa.array(matrix.ravel(), pa.float32()), matrix.shape[1])
+    rows = pa.table({"row": range(len(texts)), "file": files, "text": texts, "vector": vectors})
+    table = lancedb.connect(tempfile.mkdtemp()).create_table("uji", rows)
+    # Dokumennya dua bahasa, jadi tanpa pemotongan imbuhan atau daftar kata umum bahasa Inggris.
+    table.create_fts_index("text", stem=False, remove_stop_words=False)
+    return table
+
+
+def hybrid(table, question: str, vector: np.ndarray, skip: str | None = None) -> list[int]:
+    """Nomor baris dari gabungan peringkat vektor dan kata kunci (RRF)."""
+    query = table.search(query_type="hybrid").vector(vector).text(MatchQuery(question, "text"))
+    if skip:
+        query = query.where(f"file != '{skip}'", prefilter=True)
+    found = query.distance_type("cosine").rerank(RRFReranker()).limit(30).to_list()
+    return [row["row"] for row in found[:DEPTH]]
+
+
+def report(title: str, ranks: list[tuple[str, int | None]], questions: list[dict]) -> None:
+    print(f"\n{title}")
+    for kind, s in score(ranks).items():
+        print(f"  {kind:<6} recall@5 {s['found']}/{s['total']} = {s['recall']:.2f}  "
+              f"8 teratas {s['read']}/{s['total']}  MRR {s['mrr']:.3f}")
+    missed = {q["id"]: place for q, (_, place) in zip(questions, ranks) if not place or place > TOP}
+    print(f"  di luar 5 teratas: {missed}")
+
+
 def main() -> None:
     quota, cuts = int(sys.argv[1]), sys.argv[2:]
+    ingest.BATCH = 100
     topics = library.topics()
     questions = [question for topic in topics for question in practice_questions(topic)]
     asked = [FULL.query.format(text=q["question"]) for q in questions]
@@ -175,9 +210,17 @@ def main() -> None:
                 matrix = shorten(matrices[cut, question["topic"]], size)
                 hits = nearest(question, cut, shorten(query, size), matrix)
                 ranks.append((question["type"], rank(question, hits)))
-            print(f"\n{cut}, {size} dimensi")
-            for kind, s in score(ranks).items():
-                print(f"  {kind:<6} recall@5 {s['found']}/{s['total']} = {s['recall']:.2f}  MRR {s['mrr']:.3f}")
+            report(f"{cut}, vektor {size} dimensi", ranks, questions)
+        size, ranks, tables = search.DEFAULT.dimensions, [], {}
+        for topic in topics:
+            rows = chunks(cut, topic)
+            matrix = shorten(matrices[cut, topic], size)
+            tables[topic] = keyword_table([r["text"] for r in rows], matrix, [r["file"] for r in rows])
+        for question, query in zip(questions, queries):
+            table, rows = tables[question["topic"]], chunks(cut, question["topic"])
+            order = hybrid(table, question["question"], shorten(query, size), TRANSLATION.get(question["type"]))
+            ranks.append((question["type"], rank(question, [rows[i] for i in order])))
+        report(f"{cut}, hybrid {size} dimensi", ranks, questions)
 
 
 if __name__ == "__main__":

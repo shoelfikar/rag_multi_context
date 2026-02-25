@@ -2,6 +2,7 @@
 
 Pakai: uv run --env-file .env python -m eval.bench <batas dolar> [<model> ...]
 Batas 0 hanya menghitung biayanya. Embedding tersimpan di data/bench, jadi bisa dilanjutkan.
+Dengan "hybrid" sebagai satu-satunya pilihan, membandingkan vektor saja dengan vektor + kata kunci.
 """
 
 import json
@@ -120,6 +121,26 @@ def scores(model: search.Model, task: Task) -> np.ndarray:
     return np.array([ndcg([names[i] for i in row], relevant[q]) for q, row in zip(questions, order)])
 
 
+def hybrid_scores(model: search.Model, task: Task) -> np.ndarray:
+    questions, corpus, relevant = task
+    asked, documents = embedded(model, task)
+    names = list(corpus)
+    table = run.keyword_table([f"{title}\n{text}" for title, text in corpus.values()], documents, [""] * len(names))
+    return np.array([
+        ndcg([names[i] for i in run.hybrid(table, text, vector)], relevant[q])
+        for (q, text), vector in zip(questions.items(), asked)
+    ])
+
+
+def compare_hybrid() -> None:
+    os.environ["DATA_DIR"] = "data/bench"
+    for name, load in TASKS.items():
+        task, model = load(), MODELS[BASE][0]
+        plain, both = scores(model, task), hybrid_scores(model, task)
+        low, high = interval(both - plain, len(TASKS))
+        print(f"{name}: vektor {plain.mean():.3f}, hybrid {both.mean():.3f}, selisih {low:+.3f} sampai {high:+.3f}", flush=True)
+
+
 def practice(model: search.Model, own: dict[str, Task]) -> dict:
     """Skor soal latihan. Jumlahnya sedikit, jadi hanya untuk melihat apakah ada penurunan."""
     ranks = []
@@ -182,4 +203,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    compare_hybrid() if sys.argv[1:] == ["hybrid"] else main()

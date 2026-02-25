@@ -29,8 +29,8 @@ class ChatModel:
 reopens = 0.0  # jam model gratis bisa dipakai lagi, menurut OpenRouter
 
 # Jarak antarmodel tidak sebanding, jadi tiap model punya ambangnya sendiri.
-# shortcut: angka sementara dari soal latihan dan Belebele, ganti setelah ambang diukur di indeks penuh.
-# Qwen dan OpenAI sengaja longgar: jarak antarbahasa jauh lebih besar, dan prompt menyaring sisanya.
+# Sengaja longgar: ambang yang lebih ketat membuang pertanyaan sah yang bahasanya beda dengan dokumennya.
+# Pertanyaan tanpa jawaban ditahan saringan topik dan model penjawab. Angkanya di eval/results.md.
 MAX_DISTANCE = {
     "qwen/qwen3-embedding-8b": 0.55,
     "openai/text-embedding-3-small": 0.83,

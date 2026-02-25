@@ -52,7 +52,7 @@ Dua ukuran, dengan Docling yang sama untuk setiap mesin:
   mengubah 11% menjadi 1%.
 - Teks bawaan PDF gugur: beberapa tarif di halaman yang ditranskrip salah atau hilang.
 
-## Ukuran embedding dan cara memotong (belum selesai)
+## Ukuran embedding dan cara memotong dengan Gemini (diganti uji 25 Desember 2026)
 
 20 soal latihan yang punya jawaban, 9 dokumen (SDSN, UU 1/2022, UU 7/2021, dan UU 12/1985 belum ikut).
 Dijalankan dengan `python -m eval.run`. Embedding 768 dimensi sama persis dengan 768 angka pertama
@@ -277,3 +277,65 @@ Qwen4 menolak "Berapa tarif cukai rokok?" dan "Berapa lama visa turis Jepang ber
 
 Satu soal (Panama Papers di topik pajak) dikeluarkan sebelum dibuka, karena hubungannya bisa diperdebatkan.
 Soal ini sudah dibuka, jadi perbaikan berikutnya butuh soal akhir yang baru.
+
+## Konfigurasi pencarian dengan Qwen3 8B, 25 Desember 2026
+
+20 soal latihan yang punya jawaban, sekarang dengan **semua 13 dokumen** (`python -m eval.run`). Aturannya
+ditulis sebelum pengujian: pengaturan sekarang hanya diganti kalau soal yang ditemukan tidak berkurang, dan ada
+kenaikan minimal 2 soal atau kenaikan yang terbukti di soal umum.
+
+| Potongan | Cara mencari | Dimensi | 5 teratas | 8 teratas | MRR | Indonesia→Inggris |
+|---|---|---:|---:|---:|---:|---:|
+| **struktur** (3.241) | **vektor** | **1.024** | **18** | **19** | **0,789** | **9 dari 10** |
+| struktur | vektor | 4.096 | 18 | 19 | 0,829 | 9 dari 10 |
+| struktur | hybrid | 1.024 | 14 | 18 | 0,472 | 5 dari 10 |
+| gabung (2.166) | vektor | 1.024 | 18 | 18 | 0,797 | 9 dari 10 |
+| gabung | vektor | 4.096 | 18 | 19 | 0,815 | 9 dari 10 |
+| gabung | hybrid | 1.024 | 14 | 16 | 0,496 | 4 dari 10 |
+| tetap (1.439) | vektor | 1.024 | 17 | 19 | 0,728 | 7 dari 10 |
+| tetap | vektor | 4.096 | 17 | 20 | 0,799 | 7 dari 10 |
+| tetap | hybrid | 1.024 | 10 | 13 | 0,359 | 1 dari 10 |
+
+**Pengaturan sekarang dipertahankan:** potongan per struktur, 1.024 dimensi, vektor saja.
+
+Dua soal di luar 5 teratas: `id-en-15` (urutan 6) dan `id-id-05` (urutan 9). Yang kedua, batas waktu banding
+pajak, berada di luar 8 potongan yang dibaca chat kalau semua dokumen perpajakan ada di satu topik.
+
+Vektor 1.024 dimensi adalah potongan depan dari 4.096 (kemiripan 0,9999 pada 4 teks), jadi cukup diminta sekali.
+
+### Kecepatan di Raspberry Pi 4
+
+10.000 potongan buatan, 2 core, batas memori 512 MB seperti container web:
+
+| | 1.024 dimensi | 4.096 dimensi |
+|---|---:|---:|
+| Vektor, median | 230 ms | 8.774 ms |
+| Hybrid, median | 275 ms | berhenti sebelum selesai |
+| Ukuran di disk, termasuk indeks kata kunci | 87 MB | 322 MB |
+
+### Hybrid di soal umum
+
+`python -m eval.bench hybrid`, nDCG@10, dengan rentang 95% selisih per soal (dikoreksi untuk tiga set):
+
+| | Vektor | Hybrid | Selisih |
+|---|---:|---:|---:|
+| Belebele Indonesia→Inggris | 0,988 | 0,970 | −0,027 sampai −0,011 |
+| Belebele Indonesia→Indonesia | 0,989 | 0,953 | −0,049 sampai −0,025 |
+| MIRACL Indonesia | 0,798 | 0,808 | −0,004 sampai +0,024 |
+
+### Ambang "tidak ditemukan"
+
+| Ambang jarak | 0,40 | 0,42 | 0,45 | 0,50 | **0,55** |
+|---|---:|---:|---:|---:|---:|
+| Soal latihan yang benar tetapi ditolak, dari 19 | 0 | 0 | 0 | 0 | **0** |
+| Soal latihan tanpa jawaban yang lolos, dari 5 | 0 | 0 | 1 | 2 | **4** |
+| Belebele Indonesia→Inggris ditolak | 35,2% | 27,4% | 18,1% | 8,6% | **3,0%** |
+| Belebele Inggris→Indonesia ditolak | 43,8% | 34,1% | 22,2% | 8,9% | **3,1%** |
+
+**Dipertahankan 0,55.** Ambang yang tampak sempurna di soal latihan membuang sepertiga pertanyaan Inggris ke
+dokumen Indonesia, arah yang tidak ada di soal latihan. Soal tanpa jawaban ditahan di dua tempat lain: di uji
+chat, 0 dari 5 disajikan sebagai isi dokumen (3 ditolak saringan topik, 2 diberi label).
+
+### Lintas bahasa di Belebele
+
+nDCG@10 Indonesia→Inggris 0,988 dan Inggris→Inggris 0,996, jadi rasionya 99,2% (syarat minimal 90%).
