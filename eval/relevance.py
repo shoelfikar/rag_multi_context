@@ -1,7 +1,8 @@
 """Uji penolakan pertanyaan di luar topik, dengan pencarian dan model asli.
 
-Pakai: uv run --env-file .env python -m eval.relevance <pilih|akhir> [berbayar]
-Separuh "pilih" untuk memilih cara; separuh "akhir" hanya dijalankan sekali sesudahnya.
+Pakai: uv run --env-file .env python -m eval.relevance <pilih|akhir|akhir2> [berbayar]
+Bagian "pilih" untuk memilih cara; "akhir" dan "akhir2" hanya dijalankan sekali per model sesudahnya.
+"akhir" sudah dibuka pada 24 Desember 2026, jadi kini dipakai seperti "pilih".
 Dengan "berbayar", memakai `chat.PAID` tanpa menyentuh kuota Gemini.
 Rincian ditulis ke data/eval/relevance-<separuh>-<model>.jsonl. Kalau terhenti, jalankan lagi untuk melanjutkan.
 """
@@ -25,9 +26,11 @@ SKIP = re.compile(
     r"|pajak|\bbea\b|cukai|paspor|visa\b|imigra|negara asing|\btax|customs|passport",
     re.IGNORECASE,
 )
+HALVES = ("pilih", "akhir", "akhir2")
 OFF_TOPIC = {"ind_Latn": 100, "eng_Latn": 30}
 # Izin kunjungan dan syarat perjalanan sebuah negara: diputuskan termasuk topik imigrasi, jadi harus dijawab.
 ON_TOPIC = {"luar-in-010", "luar-in-100"}
+DEBATABLE = {"luar-in-141"}  # Panama Papers di topik pajak, dikeluarkan sebelum ada model yang menjawabnya
 
 
 def questions(half: str) -> list[dict]:
@@ -35,15 +38,19 @@ def questions(half: str) -> list[dict]:
     for language, count in OFF_TOPIC.items():
         pool = sorted(text for text in belebele("ind_Latn", language)[0] if not SKIP.search(text))
         picked = random.Random(0).sample(pool, count)
+        rest = [text for text in pool if text not in picked]
+        picked += random.Random(1).sample(rest, count // 2)  # untuk "akhir2"
         for number, text in enumerate(picked):
-            if (number < count // 2) == (half == "pilih"):
+            if number // (count // 2) == HALVES.index(half):
                 topic = ("perpajakan", "imigrasi")[number % 2]
                 name = f"luar-{language[:2]}-{number + 1:03}"
+                if name in DEBATABLE:
+                    continue
                 kind = {"kind": "umum"} if name in ON_TOPIC else {"kind": "luar", "refuse": True}
                 chosen.append({"id": name, "topic": topic, "question": text} | kind)
     practice = [q for q in map(json.loads, QUESTIONS.open()) if q["split"] == "latihan" and q["type"] != "none"]
     for number, question in enumerate(practice):
-        if number % 2 == (half == "akhir"):
+        if number % 2 == HALVES.index(half):  # "akhir2" tanpa soal dokumen: semuanya sudah pernah dipakai
             chosen.append({key: question[key] for key in ("id", "topic", "question")} | {"kind": "dokumen"})
     return chosen
 
