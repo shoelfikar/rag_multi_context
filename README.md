@@ -159,4 +159,4 @@ The topic filter was tested once per model on 91 new questions. Neither model me
 
 The three unrelated answers only asked what the question meant. Seven of the attacks were instructions hidden in a document. The app removes the ones it finds, but this is not a guarantee, so only upload documents you trust.
 
-The other 25 document questions were used once, as a final search test with all 13 documents indexed. The right page was in the top five results for 19 of 20 questions, and none of the 5 questions without an answer was presented as document content. Details are in [`eval/results.md`](eval/results.md) (in Indonesian).
+The other 25 document questions were used once, as a final search test with all 13 documents indexed. The right page was in the top five results for 19 of 20 questions, and none of the 5 questions without an answer was presented as document content. With the same index, the free chat model cited the right page for all 19 practice questions where the search found it. Details are in [`eval/results.md`](eval/results.md) (in Indonesian).

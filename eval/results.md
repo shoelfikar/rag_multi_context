@@ -362,3 +362,18 @@ Yang meleset adalah `id-en-02`, tentang kapan OJK meneruskan laporan ke Direktor
 9/2017 yang memuatnya tidak masuk 10 teratas.
 
 Hasil ini hanya berlaku untuk Qwen3 8B. Soal ujiannya sudah terpakai, jadi ujian berikutnya butuh soal baru.
+
+## Chat dengan semua dokumen, 25 Desember 2026
+
+25 soal latihan (`python -m eval.chat`) dengan Nemotron 3.5 Super dan konfigurasi yang sama dengan ujian:
+
+| | Syarat | Hasil |
+|---|---:|---:|
+| Halaman benar ada di 8 teratas | | 19 dari 20 |
+| Dari itu, dikutip dengan benar | minimal 90% | **19 dari 19** |
+| Kutipan di luar hasil pencarian | 0 | **0** |
+| Tanpa jawaban | | 2 diberi label, 3 ditolak |
+| Waktu jawab median / terlama (detik) | | 5,0 / 13,9 |
+
+`id-id-05` (batas waktu banding pajak) halamannya tidak masuk 8 teratas, tetapi jawabannya tetap benar, "3 bulan
+sejak diterimanya Surat Keputusan Keberatan", dengan sumber dari UU 7/2021 dan SDSN.
