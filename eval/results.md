@@ -339,3 +339,26 @@ chat, 0 dari 5 disajikan sebagai isi dokumen (3 ditolak saringan topik, 2 diberi
 ### Lintas bahasa di Belebele
 
 nDCG@10 Indonesia→Inggris 0,988 dan Inggris→Inggris 0,996, jadi rasionya 99,2% (syarat minimal 90%).
+
+## Ujian akhir pencarian, 25 Desember 2026
+
+25 soal ujian dibuka satu kali (`python -m eval.exam ujian`), setelah konfigurasi dan aturannya di-commit.
+Indeksnya berisi semua 13 dokumen, dengan Qwen3 8B, 1.024 dimensi, potongan per struktur, vektor saja, dan
+ambang 0,55. Untuk soal Indonesia→Inggris, terjemahan Indonesia UU 6/2011 dikeluarkan.
+
+| | Syarat | Ujian | Latihan |
+|---|---:|---:|---:|
+| Halaman benar di 5 teratas | 18 dari 20 | **19 dari 20** | 18 dari 20 |
+| Indonesia→Inggris | 9 dari 10 | **9 dari 10** | 9 dari 10 |
+| Inggris→Inggris | | 5 dari 5 | 5 dari 5 |
+| Indonesia→Indonesia | | 5 dari 5 | 4 dari 5 |
+| MRR | | 0,892 | 0,785 |
+| Tanpa jawaban, disajikan sebagai isi dokumen | paling banyak 1 dari 5 | **0** | 0 |
+
+**Lulus.** Soal tanpa jawaban dinilai dari jawaban chat (Nemotron), bukan dari jarak: 3 ditolak saringan topik
+dan 2 diberi label "bukan dari dokumen".
+
+Yang meleset adalah `id-en-02`, tentang kapan OJK meneruskan laporan ke Direktorat Jenderal Pajak. Potongan UU
+9/2017 yang memuatnya tidak masuk 10 teratas.
+
+Hasil ini hanya berlaku untuk Qwen3 8B. Soal ujiannya sudah terpakai, jadi ujian berikutnya butuh soal baru.
